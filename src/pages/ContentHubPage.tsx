@@ -570,7 +570,23 @@ export function ContentHubPage() {
 
       {/* Banners Tab */}
       {activeTab === 'banners' && (
-        <Card padding="md">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#eef3fc] border border-[#c7d7f8]">
+            <p className="text-xs text-[#111315]">
+              برای مدیریت اختصاصی اسلایدهای بنر اصلی فروشگاه، اتصال به محصول و تغییر ترتیب نمایش به بخش{' '}
+              <span className="font-semibold">مدیریت اسلایدر صفحه اصلی</span> مراجعه کنید.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={() => navigate('/home-slides')}
+            >
+              مدیریت اسلایدر صفحه اصلی
+            </Button>
+          </div>
+
+          <Card padding="md">
           {bannersLoading ? (
             <LoadingSkeleton rows={4} />
           ) : bannersUnsupported ? (
@@ -644,6 +660,7 @@ export function ContentHubPage() {
             </div>
           )}
         </Card>
+        </div>
       )}
 
       {/* FAQs Tab */}

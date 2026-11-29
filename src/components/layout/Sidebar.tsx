@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   FolderTree,
+  GalleryHorizontalEnd,
   History,
   LayoutDashboard,
   LogOut,
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/customers', label: 'مشتریان و دسترسی‌ها', icon: Users, permissions: ['customers.read', 'admins.manage'] },
       { to: '/support', label: 'پشتیبانی، نظرات و پرسش', icon: MessageSquare, permissions: ['support.manage'] },
+      { to: '/home-slides', label: 'اسلایدر صفحه اصلی', icon: GalleryHorizontalEnd, permissions: ['content.manage'] },
       { to: '/content', label: 'مدیریت محتوا و سئو', icon: FileText, permissions: ['content.manage'] },
       { to: '/reports', label: 'گزارش‌ها و تحلیل فروش', icon: BarChart3, permissions: ['reports.read'] },
       { to: '/audit-logs', label: 'گزارش رویدادها', icon: History, permissions: ['audit.read'] },

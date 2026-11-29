@@ -354,6 +354,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'review.delete': 'حذف دیدگاه محصول',
   'newsletter.delete': 'حذف مشترک خبرنامه',
   'store_settings.update': 'ویرایش تنظیمات عمومی فروشگاه',
+  'home_slide.create': 'ایجاد اسلاید صفحه اصلی',
+  'home_slide.update': 'ویرایش اسلاید صفحه اصلی',
+  'home_slide.reorder': 'تغییر ترتیب اسلایدهای صفحه اصلی',
+  'home_slide.delete': 'حذف اسلاید صفحه اصلی',
+  'home_slide.reset': 'بازگردانی اسلایدهای پیش‌فرض صفحه اصلی',
 };
 
 export function toPersianDigits(input: number | string): string {

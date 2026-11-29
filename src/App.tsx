@@ -20,6 +20,7 @@ import { ReturnsPage } from './pages/ReturnsPage';
 import { ImeiRegistryPage } from './pages/ImeiRegistryPage';
 import { SupportHubPage } from './pages/SupportHubPage';
 import { ContentHubPage } from './pages/ContentHubPage';
+import { HomeSlidesPage } from './pages/HomeSlidesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -75,6 +76,8 @@ function AppRoutes() {
       pathname === '/newsletter'
     ) {
       content = <SupportHubPage />;
+    } else if (pathname === '/home-slides' || pathname === '/hero-slider') {
+      content = <HomeSlidesPage />;
     } else if (pathname === '/content') {
       content = <ContentHubPage />;
     } else if (pathname === '/reports') {

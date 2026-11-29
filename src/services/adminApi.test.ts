@@ -579,4 +579,149 @@ test('Phase 1 adminApi methods send X-Requested-With CSRF header and handle ware
   }
 });
 
+test('adminApi Homepage Hero Slider CRUD, reorder, and reset send credentials: include and parse slides', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ pathname: string; method: string; credentials?: RequestCredentials; body?: string }> = [];
+
+  const defaultSlides = [
+    {
+      id: 'slide-2',
+      title: 'اسلاید دوم',
+      badge: 'برچسب ۲',
+      subtitle: 'توضیح ۲',
+      ctaLabel: 'مشاهده',
+      ctaHref: '/catalog',
+      secondaryLabel: 'کاتالوگ',
+      secondaryHref: '/catalog',
+      image: '',
+      captionTitle: 'کپشن ۲',
+      captionSub: '',
+      sortOrder: 2,
+      isActive: true,
+    },
+    {
+      id: 'slide-1',
+      productId: 'prod-1',
+      title: 'اسلاید اول',
+      badge: 'برچسب ۱',
+      subtitle: 'توضیح ۱',
+      ctaLabel: 'خرید',
+      ctaHref: '/product/p1',
+      secondaryLabel: 'همه',
+      secondaryHref: '/catalog',
+      image: '',
+      captionTitle: 'کپشن ۱',
+      captionSub: '',
+      sortOrder: 1,
+      isActive: true,
+    },
+  ];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ pathname, method, credentials: init?.credentials, body });
+
+    if (pathname === '/api/admin/home-slides' && method === 'GET') {
+      return new Response(JSON.stringify({ slides: defaultSlides }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/home-slides' && method === 'POST') {
+      const created = {
+        id: 'slide-3',
+        title: 'اسلاید سوم',
+        badge: '',
+        subtitle: '',
+        ctaLabel: '',
+        ctaHref: '',
+        secondaryLabel: '',
+        secondaryHref: '',
+        image: '',
+        captionTitle: '',
+        captionSub: '',
+        sortOrder: 3,
+        isActive: true,
+      };
+      return new Response(JSON.stringify({ slide: created, slides: [...defaultSlides, created] }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/home-slides/slide-1' && method === 'PATCH') {
+      const updated = { ...defaultSlides[1], isActive: false };
+      return new Response(JSON.stringify({ slide: updated, slides: [updated, defaultSlides[0]] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/home-slides' && method === 'PUT') {
+      const parsed = JSON.parse(body || '{}') as { slides?: unknown[] };
+      return new Response(JSON.stringify({ slides: parsed.slides || [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/home-slides/slide-3' && method === 'DELETE') {
+      return new Response(JSON.stringify({ ok: true, id: 'slide-3', slides: defaultSlides }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/home-slides/reset' && method === 'POST') {
+      return new Response(JSON.stringify({ slides: defaultSlides }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const listed = await adminApi.listHomeSlides();
+    assert.deepEqual(
+      listed.slides.map((s) => s.id),
+      ['slide-1', 'slide-2']
+    );
+
+    const created = await adminApi.createHomeSlide({ title: 'اسلاید سوم', sortOrder: 3 });
+    assert.equal(created.slide.id, 'slide-3');
+    assert.equal(created.slides.length, 3);
+
+    const patched = await adminApi.updateHomeSlide('slide-1', { isActive: false });
+    assert.equal(patched.slide.isActive, false);
+
+    const reordered = await adminApi.replaceHomeSlides([
+      { ...listed.slides[1], sortOrder: 1 },
+      { ...listed.slides[0], sortOrder: 2 },
+    ]);
+    assert.deepEqual(
+      reordered.slides.map((s) => s.id),
+      ['slide-2', 'slide-1']
+    );
+
+    const deleted = await adminApi.deleteHomeSlide('slide-3');
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.id, 'slide-3');
+    assert.equal(deleted.slides?.length, 2);
+
+    const reset = await adminApi.resetHomeSlides();
+    assert.equal(reset.slides.length, 2);
+
+    assert.ok(calls.every((c) => c.credentials === 'include'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
 

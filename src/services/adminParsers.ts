@@ -20,6 +20,7 @@ import type {
   DashboardMetrics,
   DeliverySlot,
   DeviceCondition,
+  HomeHeroSlideDTO,
   ImeiDeviceRecord,
   ImeiDeviceStatus,
   NewsletterSubscriber,
@@ -1195,6 +1196,31 @@ export function normalizeCmsBanner(raw: unknown, idx = 0): CmsBanner {
     sortOrder: Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1)),
     isActive: toBooleanSafe(row.isActive ?? row.is_active, true),
     createdAt: toOptionalString(row.createdAt ?? row.created_at) ?? undefined,
+  };
+}
+
+export function normalizeHomeHeroSlide(raw: unknown, idx = 0): HomeHeroSlideDTO {
+  const row = isRecord(raw) ? raw : {};
+  const productIdRaw = toOptionalString(row.productId ?? row.product_id);
+  const discountBadgeRaw = toOptionalString(row.discountBadge ?? row.discount_badge);
+  const rawSortOrder = Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1));
+
+  return {
+    id: toStringSafe(row.id, `slide-${idx + 1}`),
+    ...(productIdRaw ? { productId: productIdRaw } : {}),
+    badge: toStringSafe(row.badge, ''),
+    title: toStringSafe(row.title, ''),
+    subtitle: toStringSafe(row.subtitle, ''),
+    ctaLabel: toStringSafe(row.ctaLabel ?? row.cta_label, ''),
+    ctaHref: toStringSafe(row.ctaHref ?? row.cta_href, ''),
+    secondaryLabel: toStringSafe(row.secondaryLabel ?? row.secondary_label, ''),
+    secondaryHref: toStringSafe(row.secondaryHref ?? row.secondary_href, ''),
+    image: toStringSafe(row.image ?? row.imageUrl ?? row.image_url, ''),
+    ...(discountBadgeRaw ? { discountBadge: discountBadgeRaw } : {}),
+    captionTitle: toStringSafe(row.captionTitle ?? row.caption_title, ''),
+    captionSub: toStringSafe(row.captionSub ?? row.caption_sub, ''),
+    sortOrder: rawSortOrder >= 1 ? rawSortOrder : idx + 1,
+    isActive: toBooleanSafe(row.isActive ?? row.is_active, true),
   };
 }
 

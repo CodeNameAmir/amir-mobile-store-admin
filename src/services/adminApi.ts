@@ -23,6 +23,8 @@ import type {
   DashboardData,
   DashboardQueryParams,
   DeliverySlot,
+  HomeHeroSlideDTO,
+  HomeHeroSlideInput,
   ImeiBatchInput,
   ImeiDeviceRecord,
   ImeiDeviceStatus,
@@ -91,6 +93,7 @@ import {
   normalizeCouponRedemption,
   normalizeCustomerDetail,
   normalizeCustomerSummary,
+  normalizeHomeHeroSlide,
   normalizeImeiDevice,
   normalizeNewsletterSubscriber,
   normalizeOrder,
@@ -2094,4 +2097,127 @@ export const adminApi = {
       { method: 'PATCH' }
     );
   },
+
+  // Homepage Hero Slider
+  async listHomeSlides(): Promise<{ slides: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<unknown>('/api/admin/home-slides');
+    const { items } = parseListWithTotal(
+      raw,
+      ['slides'],
+      normalizeHomeHeroSlide,
+      'پاسخ سرور برای فهرست اسلایدهای صفحه اصلی معتبر نیست.'
+    );
+    return {
+      slides: [...items].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  },
+
+  async createHomeSlide(
+    input: HomeHeroSlideInput
+  ): Promise<{ slide: HomeHeroSlideDTO; slides: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<Record<string, unknown>>('/api/admin/home-slides', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    invalidateCachePrefix('home-slides:');
+    invalidateCachePrefix('audit-logs:');
+    const slide = parseEntityWrapper(
+      raw,
+      ['slide', 'data'],
+      normalizeHomeHeroSlide,
+      'پاسخ سرور پس از ایجاد اسلاید جدید معتبر نیست.'
+    );
+    const slides = Array.isArray(raw.slides)
+      ? raw.slides
+          .map((item, idx) => normalizeHomeHeroSlide(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : [slide];
+    return { slide, slides };
+  },
+
+  async updateHomeSlide(
+    id: string,
+    patch: Partial<HomeHeroSlideDTO>
+  ): Promise<{ slide: HomeHeroSlideDTO; slides: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<Record<string, unknown>>(
+      `/api/admin/home-slides/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+    invalidateCachePrefix('home-slides:');
+    invalidateCachePrefix('audit-logs:');
+    const slide = parseEntityWrapper(
+      raw,
+      ['slide', 'data'],
+      normalizeHomeHeroSlide,
+      'پاسخ سرور پس از ویرایش اسلاید معتبر نیست.'
+    );
+    const slides = Array.isArray(raw.slides)
+      ? raw.slides
+          .map((item, idx) => normalizeHomeHeroSlide(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : [slide];
+    return { slide, slides };
+  },
+
+  async replaceHomeSlides(
+    slidesInput: HomeHeroSlideDTO[]
+  ): Promise<{ slides: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<unknown>('/api/admin/home-slides', {
+      method: 'PUT',
+      body: JSON.stringify({ slides: slidesInput }),
+    });
+    invalidateCachePrefix('home-slides:');
+    invalidateCachePrefix('audit-logs:');
+    const { items } = parseListWithTotal(
+      raw,
+      ['slides'],
+      normalizeHomeHeroSlide,
+      'پاسخ سرور پس از ذخیره ترتیب اسلایدها معتبر نیست.'
+    );
+    return {
+      slides: [...items].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  },
+
+  async deleteHomeSlide(
+    id: string
+  ): Promise<{ ok: boolean; id: string; slides?: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<Record<string, unknown>>(
+      `/api/admin/home-slides/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    invalidateCachePrefix('home-slides:');
+    invalidateCachePrefix('audit-logs:');
+    const slides = Array.isArray(raw.slides)
+      ? raw.slides
+          .map((item, idx) => normalizeHomeHeroSlide(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : undefined;
+    return {
+      ok: raw.ok !== false,
+      id: typeof raw.id === 'string' ? raw.id : id,
+      ...(slides ? { slides } : {}),
+    };
+  },
+
+  async resetHomeSlides(): Promise<{ slides: HomeHeroSlideDTO[] }> {
+    const raw = await requestJson<unknown>('/api/admin/home-slides/reset', {
+      method: 'POST',
+    });
+    invalidateCachePrefix('home-slides:');
+    invalidateCachePrefix('audit-logs:');
+    const { items } = parseListWithTotal(
+      raw,
+      ['slides'],
+      normalizeHomeHeroSlide,
+      'پاسخ سرور پس از بازگردانی اسلایدهای پیش‌فرض معتبر نیست.'
+    );
+    return {
+      slides: [...items].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  },
 };
+

@@ -1051,3 +1051,23 @@ export interface StoreSettingEntry {
   updatedAt?: string;
 }
 
+// Homepage Hero Slider
+export interface HomeHeroSlideDTO {
+  id: string;
+  productId?: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  ctaHref: string;
+  secondaryLabel: string;
+  secondaryHref: string;
+  image: string;
+  discountBadge?: string;
+  captionTitle: string;
+  captionSub: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export type HomeHeroSlideInput = Partial<HomeHeroSlideDTO> & { title: string };
