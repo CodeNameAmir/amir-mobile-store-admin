@@ -1143,13 +1143,33 @@ export function normalizeSupportTicket(raw: unknown, idx = 0): SupportTicket {
 
 export function normalizeProductQuestion(raw: unknown, idx = 0): ProductQuestion {
   const row = isRecord(raw) ? raw : {};
+  const nestedProduct = isRecord(row.products)
+    ? row.products
+    : isRecord(row.product)
+      ? row.product
+      : null;
   return {
     id: toStringSafe(row.id, `qa-${idx + 1}`),
     productId: toStringSafe(row.productId ?? row.product_id, ''),
-    productNameFa: toOptionalString(row.productNameFa ?? row.product_name_fa),
-    authorName: toStringSafe(row.authorName ?? row.author_name, 'کاربر'),
-    question: toStringSafe(row.question, ''),
-    answer: toOptionalString(row.answer),
+    productNameFa: toOptionalString(
+      row.productNameFa ??
+        row.product_name_fa ??
+        nestedProduct?.nameFa ??
+        nestedProduct?.name_fa ??
+        nestedProduct?.title
+    ),
+    authorName: toStringSafe(
+      row.authorName ??
+        row.author_name ??
+        row.author ??
+        row.fullName ??
+        row.full_name ??
+        row.userName ??
+        row.user_name,
+      'کاربر'
+    ),
+    question: toStringSafe(row.question ?? row.question_text ?? row.body ?? row.content, ''),
+    answer: toOptionalString(row.answer ?? row.answer_text ?? row.reply),
     isPublished: toBooleanSafe(row.isPublished ?? row.is_published, false),
     answeredBy: toOptionalString(row.answeredBy ?? row.answered_by),
     answeredAt: toOptionalString(row.answeredAt ?? row.answered_at),
@@ -1252,11 +1272,22 @@ export function normalizeAdminNotification(raw: unknown, idx = 0): AdminNotifica
 
 export function normalizeProductReview(raw: unknown, idx = 0): ProductReview {
   const row = isRecord(raw) ? raw : {};
+  const nestedProduct = isRecord(row.products)
+    ? row.products
+    : isRecord(row.product)
+      ? row.product
+      : null;
   return {
     id: toStringSafe(row.id, `rev-${idx + 1}`),
     productId: toStringSafe(row.productId ?? row.product_id, ''),
-    productNameFa: toOptionalString(row.productNameFa ?? row.product_name_fa) ?? undefined,
-    author: toStringSafe(row.author, 'کاربر'),
+    productNameFa:
+      toOptionalString(
+        row.productNameFa ??
+          row.product_name_fa ??
+          nestedProduct?.nameFa ??
+          nestedProduct?.name_fa
+      ) ?? undefined,
+    author: toStringSafe(row.author ?? row.author_name ?? row.full_name, 'کاربر'),
     authorUserId: toOptionalString(row.authorUserId ?? row.author_user_id),
     rating: Math.min(5, Math.max(1, Math.round(toFiniteNumber(row.rating, 5)))),
     comment: toStringSafe(row.comment, ''),
@@ -1451,8 +1482,14 @@ export function parseDashboardResponse(raw: unknown): DashboardData {
   const monthlyRevenueRaw = toOptionalFiniteNumber(
     metricsSource.monthlyRevenue ?? metricsSource.monthly_revenue
   );
+  const monthlyOrdersRaw = toOptionalFiniteNumber(
+    metricsSource.monthlyOrders ?? metricsSource.monthly_orders
+  );
   const annualRevenueRaw = toOptionalFiniteNumber(
     metricsSource.annualRevenue ?? metricsSource.annual_revenue
+  );
+  const annualOrdersRaw = toOptionalFiniteNumber(
+    metricsSource.annualOrders ?? metricsSource.annual_orders
   );
   const avgOrderValueRaw = toOptionalFiniteNumber(
     metricsSource.averageOrderValue ?? metricsSource.average_order_value
@@ -1507,7 +1544,9 @@ export function parseDashboardResponse(raw: unknown): DashboardData {
     ...(todayRevenueRaw !== null ? { todayRevenue: Math.max(0, todayRevenueRaw) } : {}),
     ...(todayOrdersRaw !== null ? { todayOrders: Math.max(0, Math.floor(todayOrdersRaw)) } : {}),
     ...(monthlyRevenueRaw !== null ? { monthlyRevenue: Math.max(0, monthlyRevenueRaw) } : {}),
+    ...(monthlyOrdersRaw !== null ? { monthlyOrders: Math.max(0, Math.floor(monthlyOrdersRaw)) } : {}),
     ...(annualRevenueRaw !== null ? { annualRevenue: Math.max(0, annualRevenueRaw) } : {}),
+    ...(annualOrdersRaw !== null ? { annualOrders: Math.max(0, Math.floor(annualOrdersRaw)) } : {}),
     ...(avgOrderValueRaw !== null ? { averageOrderValue: Math.max(0, avgOrderValueRaw) } : {}),
   };
 

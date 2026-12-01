@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { OrderRecord, RevenueSeriesPoint } from '../types/admin';
+import {
+  buildRevenueSeriesFromOrders,
+  computePeriodicSalesMetrics,
+  getTehranJalaliParts,
+  isRevenueEligibleOrder,
+  mergeServerAndOrderPeriodicMetrics,
+  resolveDashboardSeries,
+} from './salesAnalytics';
+
+function makeOrder(overrides: Partial<OrderRecord> = {}): OrderRecord {
+  return {
+    orderCode: 'AMIR-100',
+    shaparakRef: 'SH-100',
+    customerName: 'علی رضایی',
+    customerPhone: '09120000000',
+    city: 'تهران',
+    shippingAddress: 'خیابان ولیعصر',
+    postalCode: '1234567890',
+    deliverySlot: 'express',
+    couponCode: null,
+    subtotal: 10_000_000,
+    productDiscount: 0,
+    couponDiscount: 0,
+    shippingCost: 0,
+    totalAmount: 10_000_000,
+    status: 'paid',
+    paymentStatus: 'paid',
+    deliveryPin: '1234',
+    imeiSample: '350000000000001',
+    items: [],
+    createdAt: '2026-12-01T08:00:00.000Z',
+    createdAtIso: '2026-12-01T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+test('isRevenueEligibleOrder excludes cancelled, expired, returned, failed, and unpaid pending_payment', () => {
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'paid' })), true);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'delivered' })), true);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'cancelled' })), false);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'expired' })), false);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'returned' })), false);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'paid', paymentStatus: 'refunded' })), false);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'pending_payment', paymentStatus: 'unpaid' })), false);
+  assert.equal(isRevenueEligibleOrder(makeOrder({ status: 'pending_payment', paymentStatus: 'paid' })), true);
+});
+
+test('computePeriodicSalesMetrics calculates Tehran today, monthly, annual, and AOV accurately', () => {
+  // 2026-12-01 in Tehran is 1405-09-10 (Azar 1405)
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const nowJalali = getTehranJalaliParts(now);
+
+  const sameMonthEarlierDay = new Date('2026-11-25T10:00:00+03:30'); // Azar 4, 1405
+  const sameYearEarlierMonth = new Date('2026-06-15T10:00:00+03:30'); // Khordad 1405
+  const previousYear = new Date('2025-11-25T10:00:00+03:30'); // Azar 1404
+
+  const orders: OrderRecord[] = [
+    makeOrder({
+      orderCode: 'ORD-TODAY-1',
+      totalAmount: 40_000_000,
+      createdAtIso: now.toISOString(),
+      createdAt: now.toISOString(),
+    }),
+    makeOrder({
+      orderCode: 'ORD-TODAY-CANCELLED',
+      status: 'cancelled',
+      totalAmount: 99_000_000,
+      createdAtIso: now.toISOString(),
+      createdAt: now.toISOString(),
+    }),
+    makeOrder({
+      orderCode: 'ORD-MONTH-1',
+      totalAmount: 25_000_000,
+      createdAtIso: sameMonthEarlierDay.toISOString(),
+      createdAt: sameMonthEarlierDay.toISOString(),
+    }),
+    makeOrder({
+      orderCode: 'ORD-YEAR-1',
+      totalAmount: 15_000_000,
+      createdAtIso: sameYearEarlierMonth.toISOString(),
+      createdAt: sameYearEarlierMonth.toISOString(),
+    }),
+    makeOrder({
+      orderCode: 'ORD-PREV-YEAR',
+      totalAmount: 20_000_000,
+      createdAtIso: previousYear.toISOString(),
+      createdAt: previousYear.toISOString(),
+    }),
+  ];
+
+  const metrics = computePeriodicSalesMetrics(orders, now);
+  assert.equal(metrics.todayRevenue, 40_000_000);
+  assert.equal(metrics.todayOrders, 1);
+  assert.equal(metrics.monthlyRevenue, 65_000_000);
+  assert.equal(metrics.monthlyOrders, 2);
+  assert.equal(metrics.annualRevenue, 80_000_000);
+  assert.equal(metrics.annualOrders, 3);
+  assert.equal(metrics.confirmedRevenue, 100_000_000);
+  assert.equal(metrics.confirmedOrders, 4);
+  assert.equal(metrics.averageOrderValue, 25_000_000);
+  assert.ok(metrics.currentYearLabel.length > 0);
+  assert.ok(nowJalali.year >= 1404);
+});
+
+test('buildRevenueSeriesFromOrders generates daily, weekly, monthly, and annual Persian buckets', () => {
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const orders: OrderRecord[] = [
+    makeOrder({
+      orderCode: 'O1',
+      totalAmount: 30_000_000,
+      createdAtIso: now.toISOString(),
+    }),
+    makeOrder({
+      orderCode: 'O2',
+      totalAmount: 10_000_000,
+      createdAtIso: '2025-12-01T10:00:00+03:30',
+    }),
+  ];
+
+  const daily = buildRevenueSeriesFromOrders(orders, 'daily', { now });
+  assert.equal(daily.length, 14);
+  assert.equal(daily[daily.length - 1].revenue, 30_000_000);
+  assert.equal(daily[daily.length - 1].ordersCount, 1);
+
+  const weekly = buildRevenueSeriesFromOrders(orders, 'weekly', { now });
+  assert.equal(weekly.length, 8);
+  assert.equal(weekly[weekly.length - 1].revenue, 30_000_000);
+
+  const monthly = buildRevenueSeriesFromOrders(orders, 'monthly', { now });
+  assert.equal(monthly.length, 12);
+  assert.equal(monthly[monthly.length - 1].revenue, 30_000_000);
+
+  const annual = buildRevenueSeriesFromOrders(orders, 'annual', { now });
+  assert.ok(annual.length >= 3);
+  assert.equal(annual[annual.length - 1].revenue, 30_000_000);
+  assert.equal(annual[annual.length - 2].revenue, 10_000_000);
+});
+
+test('resolveDashboardSeries falls back to order-computed series when backend ignores granularity', () => {
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const staticDaily: RevenueSeriesPoint[] = [
+    { label: '۹ آذر', revenue: 100, ordersCount: 1 },
+    { label: '۱۰ آذر', revenue: 200, ordersCount: 2 },
+  ];
+  const orders = [
+    makeOrder({
+      orderCode: 'O1',
+      totalAmount: 5_000_000,
+      createdAtIso: now.toISOString(),
+    }),
+  ];
+
+  const monthlyResolved = resolveDashboardSeries({
+    serverSeries: staticDaily,
+    dailyBaselineSeries: staticDaily,
+    orders,
+    granularity: 'monthly',
+    now,
+  });
+
+  assert.equal(monthlyResolved.length, 12);
+  assert.equal(monthlyResolved[11].revenue, 5_000_000);
+
+  const merged = mergeServerAndOrderPeriodicMetrics(
+    {
+      totalProducts: 5,
+      inStockProducts: 5,
+      outOfStockProducts: 0,
+      lowStockCount: 0,
+      totalOrders: 1,
+      pendingOrdersCount: 1,
+      totalCustomers: 1,
+      confirmedRevenue: 5_000_000,
+    },
+    computePeriodicSalesMetrics(orders, now)
+  );
+  assert.equal(merged.todayRevenue, 5_000_000);
+  assert.equal(merged.monthlyRevenue, 5_000_000);
+});

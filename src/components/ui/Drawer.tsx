@@ -24,16 +24,20 @@ export function Drawer({
 }: DrawerProps) {
   const asideRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusTimer = window.setTimeout(() => {
-      asideRef.current?.focus();
+      if (asideRef.current && !asideRef.current.contains(document.activeElement)) {
+        asideRef.current.focus();
+      }
     }, 0);
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKey);
     return () => {
@@ -41,7 +45,7 @@ export function Drawer({
       window.removeEventListener('keydown', handleKey);
       previousFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

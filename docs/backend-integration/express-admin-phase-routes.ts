@@ -578,10 +578,18 @@ export function createAdminPhaseRouter(deps: {
       const page = Math.max(1, Number(req.query.page) || 1);
       const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 15));
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('product_questions')
         .select('*, products(name_fa)')
         .order('created_at', { ascending: false });
+      if (error) {
+        const fallback = await supabase
+          .from('product_questions')
+          .select('*')
+          .order('created_at', { ascending: false });
+        data = fallback.data;
+        error = fallback.error;
+      }
       if (error) throw error;
 
       let items = (data || []).map((q) => ({ ...q, product_name_fa: q.products?.name_fa ?? null }));
@@ -589,7 +597,7 @@ export function createAdminPhaseRouter(deps: {
       if (published === 'unanswered') items = items.filter((q) => !q.answer);
       if (search) {
         items = items.filter((q) =>
-          `${q.author_name} ${q.question} ${q.answer || ''} ${q.product_name_fa || ''}`
+          `${q.author_name || ''} ${q.question || ''} ${q.answer || ''} ${q.product_name_fa || ''}`
             .toLowerCase()
             .includes(search)
         );
@@ -1030,6 +1038,176 @@ export function createAdminPhaseRouter(deps: {
       }
       await logAction(req, 'products.bulk', 'product', ids.join(','), b);
       res.json({ updatedCount: ids.length });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // =========================================================================
+  // 8. MANUAL ORDER CREATION, ORDER CANCELLATION & BRANDS CRUD
+  // =========================================================================
+  router.post('/orders', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const b = req.body || {};
+      const orderCode = String(b.orderCode || `AMIR-M-${Date.now().toString().slice(-6)}`).trim();
+      const payload = {
+        order_code: orderCode,
+        user_id: b.userId || null,
+        customer_name: String(b.customerName || '').trim(),
+        customer_phone: String(b.customerPhone || '').trim(),
+        city: String(b.city || '').trim(),
+        shipping_address: String(b.shippingAddress || '').trim(),
+        postal_code: String(b.postalCode || '0000000000').trim(),
+        delivery_slot: b.deliverySlot === 'standard' ? 'standard' : 'express',
+        coupon_code: b.couponCode || null,
+        subtotal: Math.max(0, Number(b.subtotal || 0)),
+        product_discount: Math.max(0, Number(b.productDiscount || 0)),
+        coupon_discount: Math.max(0, Number(b.couponDiscount || 0)),
+        shipping_cost: Math.max(0, Number(b.shippingCost || 0)),
+        total_amount: Math.max(0, Number(b.totalAmount || 0)),
+        status: String(b.status || 'paid'),
+        payment_status: String(b.paymentStatus || (b.status === 'pending_payment' ? 'unpaid' : 'paid')),
+        shaparak_ref: String(b.shaparakRef || ''),
+        delivery_pin: String(b.deliveryPin || ''),
+        imei_sample: String(b.imeiSample || ''),
+        admin_note: b.adminNote ? String(b.adminNote) : null,
+        items: Array.isArray(b.items) ? b.items : [],
+        created_at: b.createdAt || new Date().toISOString(),
+      };
+      if (payload.customer_name.length < 2 || !payload.customer_phone) {
+        res.status(400).json({ error: 'نام و شماره تماس خریدار الزامی است.' });
+        return;
+      }
+      const { data, error } = await supabase.from('orders').insert(payload).select('*').single();
+      if (error) throw error;
+      await logAction(req, 'order.create_manual', 'order', orderCode, { totalAmount: payload.total_amount });
+      res.status(201).json({ order: data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const cancelOrderHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const codeOrId = decodeURIComponent(String(req.params.orderCode || '')).trim();
+      const b = req.body || {};
+      const reason = String(b.reason || b.cancellationReason || '').trim() || 'لغو توسط مدیر';
+      const restoreStock = b.restoreStock !== false;
+
+      const patch: Record<string, unknown> = {
+        status: 'cancelled',
+        cancellation_reason: reason,
+        cancelled_at: new Date().toISOString(),
+        stock_restored: restoreStock,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data: byCode } = await supabase
+        .from('orders')
+        .update(patch)
+        .eq('order_code', codeOrId)
+        .select('*')
+        .maybeSingle();
+
+      let updated = byCode;
+      if (!updated) {
+        const { data: byId, error: idErr } = await supabase
+          .from('orders')
+          .update(patch)
+          .eq('id', codeOrId)
+          .select('*')
+          .maybeSingle();
+        if (idErr) throw idErr;
+        updated = byId;
+      }
+
+      if (!updated) {
+        res.status(404).json({ error: 'سفارش مورد نظر یافت نشد.' });
+        return;
+      }
+
+      await logAction(req, 'order.cancel', 'order', String(updated.order_code || codeOrId), {
+        reason,
+        restoreStock,
+      });
+      res.json({ order: updated });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.post('/orders/:orderCode/cancel', cancelOrderHandler);
+  router.patch('/orders/:orderCode/cancel', cancelOrderHandler);
+  router.put('/orders/:orderCode/cancel', cancelOrderHandler);
+
+  router.get('/brands', async (_req, res, next) => {
+    try {
+      const { data, error } = await supabase
+        .from('brands')
+        .select('*')
+        .order('sort_order', { ascending: true });
+      if (error) throw error;
+      res.json({ brands: data || [] });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/brands', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const b = req.body || {};
+      const slug = String(b.slug || b.name || '').trim().toLowerCase().replace(/\s+/g, '-');
+      const payload = {
+        name: String(b.name || '').trim(),
+        label_fa: String(b.labelFa || b.name || '').trim(),
+        slug,
+        logo_url: String(b.logoUrl || ''),
+        website_url: String(b.websiteUrl || ''),
+        sort_order: Number(b.sortOrder || 0),
+        is_featured: Boolean(b.isFeatured),
+        is_active: b.isActive !== false,
+      };
+      const { data, error } = await supabase.from('brands').insert(payload).select('*').single();
+      if (error) throw error;
+      await logAction(req, 'brand.save', 'brand', String(data.id || slug), payload);
+      res.status(201).json({ brand: data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const updateBrandHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id || '');
+      const b = req.body || {};
+      const patch = {
+        name: String(b.name || '').trim(),
+        label_fa: String(b.labelFa || b.name || '').trim(),
+        slug: String(b.slug || '').trim().toLowerCase(),
+        logo_url: String(b.logoUrl || ''),
+        website_url: String(b.websiteUrl || ''),
+        sort_order: Number(b.sortOrder || 0),
+        is_featured: Boolean(b.isFeatured),
+        is_active: b.isActive !== false,
+        updated_at: new Date().toISOString(),
+      };
+      const { data, error } = await supabase.from('brands').update(patch).eq('id', id).select('*').single();
+      if (error) throw error;
+      await logAction(req, 'brand.save', 'brand', id, patch);
+      res.json({ brand: data });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.patch('/brands/:id', updateBrandHandler);
+  router.put('/brands/:id', updateBrandHandler);
+
+  router.delete('/brands/:id', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = String(req.params.id || '');
+      const { error } = await supabase.from('brands').delete().eq('id', id);
+      if (error) throw error;
+      await logAction(req, 'brand.delete', 'brand', id);
+      res.json({ deleted: true });
     } catch (err) {
       next(err);
     }

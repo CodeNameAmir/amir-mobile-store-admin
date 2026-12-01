@@ -1,4 +1,5 @@
 import {
+  Award,
   BarChart3,
   Barcode,
   Boxes,
@@ -43,6 +44,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/', label: 'داشبورد عملکرد', icon: LayoutDashboard, permissions: ['dashboard.read'] },
       { to: '/products', label: 'محصولات', icon: Package, permissions: ['products.read'] },
+      { to: '/brands', label: 'برندها', icon: Award, permissions: ['catalog.manage', 'products.read'] },
       { to: '/catalog', label: 'کاتالوگ و مشخصات پایه', icon: FolderTree, permissions: ['catalog.manage', 'products.read'] },
       { to: '/inventory', label: 'انبار و موجودی', icon: Boxes, permissions: ['inventory.read', 'inventory.adjust'] },
       { to: '/imei', label: 'رجیستری IMEI و سریال', icon: Barcode, permissions: ['imei.manage', 'inventory.read'] },

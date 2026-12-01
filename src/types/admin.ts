@@ -580,6 +580,50 @@ export interface OrderRecord {
   updatedAt?: string;
 }
 
+export interface ManualOrderItemInput {
+  key?: string;
+  productId: string;
+  variantId?: string;
+  sku?: string;
+  slug?: string;
+  nameFa: string;
+  brand: string;
+  image?: string;
+  colorName: string;
+  colorHex?: string;
+  storageLabel: string;
+  warranty: string;
+  unitPrice: number;
+  originalUnitPrice?: number;
+  qty: number;
+  stockCount?: number;
+}
+
+export interface ManualOrderInput {
+  orderCode?: string;
+  userId?: string | null;
+  customerName: string;
+  customerPhone: string;
+  city: string;
+  shippingAddress: string;
+  postalCode?: string;
+  deliverySlot: DeliverySlot;
+  couponCode?: string | null;
+  subtotal: number;
+  productDiscount?: number;
+  couponDiscount?: number;
+  shippingCost?: number;
+  totalAmount: number;
+  status: OrderStatus;
+  paymentStatus?: OrderPaymentStatus;
+  shaparakRef?: string;
+  deliveryPin?: string;
+  imeiSample?: string;
+  adminNote?: string;
+  items: ManualOrderItemInput[];
+  createdAt?: string;
+}
+
 export interface AdminCustomerSummary {
   id: string;
   email: string;
@@ -643,7 +687,9 @@ export interface DashboardMetrics {
   todayRevenue?: number;
   todayOrders?: number;
   monthlyRevenue?: number;
+  monthlyOrders?: number;
   annualRevenue?: number;
+  annualOrders?: number;
   averageOrderValue?: number;
 }
 

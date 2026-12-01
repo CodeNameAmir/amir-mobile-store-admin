@@ -6,6 +6,7 @@ import type {
   OrderRecord,
   OrderReturnRecord,
   PaymentTransaction,
+  RevenueSeriesPoint,
   WarehouseStockItem,
 } from '../types/admin';
 import { adminApi } from '../services/adminApi';
@@ -23,10 +24,16 @@ import {
   toPersianDigits,
 } from '../utils/formatters';
 import { summarizeOrderStatuses } from '../utils/crmAndSla';
+import {
+  computePeriodicSalesMetrics,
+  mergeServerAndOrderPeriodicMetrics,
+  resolveDashboardSeries,
+} from '../utils/salesAnalytics';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { OrderStatusBadge } from '../components/ui/StatusBadge';
 import { ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
+import { GRANULARITY_LABELS, SalesRevenueChart } from '../components/analytics/SalesRevenueChart';
 
 export function ReportsPage() {
   const { preferences } = useAuth();
@@ -37,6 +44,7 @@ export function ReportsPage() {
   const [dateTo, setDateTo] = useState('');
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [dailyBaselineSeries, setDailyBaselineSeries] = useState<RevenueSeriesPoint[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [warehouseStock, setWarehouseStock] = useState<WarehouseStockItem[] | null>(null);
   const [payments, setPayments] = useState<PaymentTransaction[] | null>(null);
@@ -49,14 +57,16 @@ export function ReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [dashRes, ordersRes, stockRes, paymentsRes, returnsRes] = await Promise.all([
+      const [dashRes, ordersPage1, stockRes, paymentsRes, returnsRes] = await Promise.all([
         adminApi.getDashboard({
           lowStockThreshold: preferences.lowStockThreshold,
           granularity,
           dateFrom: dateFrom || undefined,
           dateTo: dateTo || undefined,
         }),
-        adminApi.listOrders({ page: 1, pageSize: 100 }).catch(() => ({ items: [] as OrderRecord[] })),
+        adminApi
+          .listOrders({ page: 1, pageSize: 100 })
+          .catch(() => ({ items: [] as OrderRecord[], totalPages: 1 })),
         adminApi
           .listWarehouseStock()
           .then((r) => r.stock)
@@ -71,8 +81,25 @@ export function ReportsPage() {
           .catch(() => null),
       ]);
 
+      const allOrders = [...(ordersPage1.items || [])];
+      const maxExtra = Math.min(3, ordersPage1.totalPages || 1);
+      if (maxExtra > 1) {
+        const extraPages = await Promise.all(
+          Array.from({ length: maxExtra - 1 }, (_, i) =>
+            adminApi
+              .listOrders({ page: i + 2, pageSize: 100 })
+              .then((r) => r.items || [])
+              .catch(() => [] as OrderRecord[])
+          )
+        );
+        for (const pageItems of extraPages) allOrders.push(...pageItems);
+      }
+
       setDashboard(dashRes);
-      setOrders(ordersRes.items);
+      if (granularity === 'daily' && Array.isArray(dashRes.revenueSeries)) {
+        setDailyBaselineSeries(dashRes.revenueSeries);
+      }
+      setOrders(allOrders);
       setWarehouseStock(stockRes);
       setPayments(paymentsRes);
       setReturns(returnsRes);
@@ -87,9 +114,33 @@ export function ReportsPage() {
     void loadReports();
   }, [loadReports]);
 
+  const effectiveOrders = useMemo(() => {
+    if (orders.length > 0) return orders;
+    return Array.isArray(dashboard?.recentOrders) ? dashboard.recentOrders : [];
+  }, [orders, dashboard?.recentOrders]);
+
+  const periodicMetrics = useMemo(() => {
+    const orderComputed = computePeriodicSalesMetrics(effectiveOrders);
+    if (!dashboard?.metrics) return orderComputed;
+    return mergeServerAndOrderPeriodicMetrics(dashboard.metrics, orderComputed);
+  }, [dashboard?.metrics, effectiveOrders]);
+
+  const resolvedSeries = useMemo(
+    () =>
+      resolveDashboardSeries({
+        serverSeries: dashboard?.revenueSeries,
+        dailyBaselineSeries,
+        orders: effectiveOrders,
+        granularity,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+      }),
+    [dashboard?.revenueSeries, dailyBaselineSeries, effectiveOrders, granularity, dateFrom, dateTo]
+  );
+
   const statusSummary = useMemo(() => {
-    if (orders.length > 0) {
-      return summarizeOrderStatuses(orders);
+    if (effectiveOrders.length > 0) {
+      return summarizeOrderStatuses(effectiveOrders);
     }
     return (dashboard?.statusBreakdown ?? []).map((item) => ({
       status: item.status,
@@ -97,7 +148,7 @@ export function ReportsPage() {
       count: item.count,
       revenue: 0,
     }));
-  }, [orders, dashboard]);
+  }, [effectiveOrders, dashboard]);
 
   const stockValuation = useMemo(() => {
     if (!warehouseStock) return null;
@@ -108,9 +159,11 @@ export function ReportsPage() {
     if (!dashboard) return;
     const headers = ['بخش گزارش', 'عنوان / بازه', 'تعداد', 'مبلغ (تومان)'];
     const rows: Array<Array<string | number>> = [
+      ['شاخص کل', 'فروش امروز', periodicMetrics.todayOrders, periodicMetrics.todayRevenue],
+      ['شاخص کل', `فروش این ماه (${periodicMetrics.currentMonthLabel})`, periodicMetrics.monthlyOrders, periodicMetrics.monthlyRevenue],
       ['شاخص کل', 'درآمد کل تاییدشده', dashboard.metrics.totalOrders, dashboard.metrics.confirmedRevenue],
-      ['شاخص کل', 'میانگین ارزش سفارش (AOV)', dashboard.metrics.totalOrders, dashboard.metrics.averageOrderValue ?? 0],
-      ...dashboard.revenueSeries.map((pt) => ['روند فروش', pt.label, pt.ordersCount, pt.revenue]),
+      ['شاخص کل', 'میانگین ارزش سفارش (AOV)', dashboard.metrics.totalOrders, periodicMetrics.averageOrderValue],
+      ...resolvedSeries.map((pt) => ['روند فروش', pt.label, pt.ordersCount, pt.revenue]),
       ...statusSummary.map((st) => ['وضعیت سفارش', st.label, st.count, st.revenue]),
       ...(dashboard.topSellingProducts ?? []).map((p) => ['محصولات پرفروش', p.nameFa, p.soldCount, p.revenue]),
     ];
@@ -222,7 +275,27 @@ export function ReportsPage() {
       ) : !dashboard ? null : (
         <>
           {/* Summary KPI Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            <Card padding="md">
+              <p className="text-xs text-[#52565e]">فروش امروز</p>
+              <p className="mt-2 text-lg font-semibold text-[#111315] tabular-nums-fa">
+                {formatToman(periodicMetrics.todayRevenue)}
+              </p>
+              <p className="mt-1 text-[11px] text-[#7c818c] tabular-nums-fa">
+                {formatPersianNumber(periodicMetrics.todayOrders)} سفارش ثبت‌شده امروز
+              </p>
+            </Card>
+
+            <Card padding="md">
+              <p className="text-xs text-[#52565e]">فروش این ماه</p>
+              <p className="mt-2 text-lg font-semibold text-[#111315] tabular-nums-fa">
+                {formatToman(periodicMetrics.monthlyRevenue)}
+              </p>
+              <p className="mt-1 text-[11px] text-[#7c818c] tabular-nums-fa">
+                {periodicMetrics.currentMonthLabel} · {formatPersianNumber(periodicMetrics.monthlyOrders)} سفارش
+              </p>
+            </Card>
+
             <Card padding="md">
               <p className="text-xs text-[#52565e]">درآمد کل تاییدشده</p>
               <p className="mt-2 text-lg font-semibold text-[#111315] tabular-nums-fa">
@@ -236,14 +309,7 @@ export function ReportsPage() {
             <Card padding="md">
               <p className="text-xs text-[#52565e]">میانگین ارزش هر سفارش (AOV)</p>
               <p className="mt-2 text-lg font-semibold text-[#0f49bd] tabular-nums-fa">
-                {formatToman(
-                  dashboard.metrics.averageOrderValue ??
-                    (dashboard.metrics.totalOrders > 0
-                      ? Math.round(
-                          dashboard.metrics.confirmedRevenue / dashboard.metrics.totalOrders
-                        )
-                      : 0)
-                )}
+                {formatToman(periodicMetrics.averageOrderValue)}
               </p>
               <p className="mt-1 text-[11px] text-[#7c818c] tabular-nums-fa">
                 سفارش‌های منتظر پردازش: {toPersianDigits(dashboard.metrics.pendingOrdersCount)}
@@ -275,14 +341,27 @@ export function ReportsPage() {
             </Card>
           </div>
 
+          {/* Visual Sales Chart (Daily / Weekly / Monthly / Annual) */}
+          <Card padding="lg">
+            <SalesRevenueChart
+              data={resolvedSeries}
+              granularity={granularity}
+              onGranularityChange={setGranularity}
+              title={`نمودار فروش ${GRANULARITY_LABELS[granularity]}`}
+              subtitle="نمایش روند فروش روزانه و هفتگی یا مقایسه ستونی ماهانه و سالانه"
+            />
+          </Card>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Revenue Trend Table */}
             <Card padding="md">
               <div className="flex items-center gap-2 mb-4">
                 <BarChart3 className="h-4 w-4 text-[#0f49bd]" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-[#111315]">جدول روند فروش و درآمد</h2>
+                <h2 className="text-sm font-semibold text-[#111315]">
+                  جدول فروش ({GRANULARITY_LABELS[granularity]})
+                </h2>
               </div>
-              {dashboard.revenueSeries.length === 0 ? (
+              {resolvedSeries.length === 0 ? (
                 <p className="text-xs text-[#52565e]">داده‌ای برای این بازه زمانی موجود نیست.</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -295,7 +374,7 @@ export function ReportsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-black/[0.06] tabular-nums-fa">
-                      {dashboard.revenueSeries.map((pt) => (
+                      {resolvedSeries.map((pt) => (
                         <tr key={pt.label}>
                           <td className="py-2.5 px-2 font-medium text-[#111315]">{pt.label}</td>
                           <td className="py-2.5 px-2 text-[#52565e]">{toPersianDigits(pt.ordersCount)}</td>

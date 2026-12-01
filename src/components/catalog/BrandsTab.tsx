@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Award, Edit3, ExternalLink, Plus, RefreshCw, Star, Trash2 } from 'lucide-react';
 import type { BrandInput, BrandItem } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
-import { ApiError } from '../../services/apiClient';
+import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
 import { slugifyProductId, toEnglishDigits, toPersianDigits, validateBrandInput } from '../../utils/formatters';
 import { Card } from '../ui/Card';
@@ -11,7 +11,7 @@ import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { StatusTag } from '../ui/StatusBadge';
 import { SwitchToggle } from '../ui/SwitchToggle';
-import { EmptyState, ErrorState, LoadingSkeleton } from '../ui/StateViews';
+import { EmptyState, EndpointUnsupportedState, ErrorState, LoadingSkeleton } from '../ui/StateViews';
 
 const EMPTY_BRAND: BrandInput = {
   name: '',
@@ -58,6 +58,7 @@ export function BrandsTab() {
   const [brands, setBrands] = useState<BrandItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -73,11 +74,16 @@ export function BrandsTab() {
   const loadBrands = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setUnsupported(false);
     try {
       const res = await adminApi.listBrands();
       setBrands(Array.isArray(res.brands) ? res.brands : []);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'خطا در دریافت لیست برندها.');
+      if (isEndpointUnsupportedError(err)) {
+        setUnsupported(true);
+      } else {
+        setError(err instanceof ApiError ? err.message : 'خطا در دریافت لیست برندها.');
+      }
     } finally {
       setLoading(false);
     }
@@ -208,6 +214,13 @@ export function BrandsTab() {
       <Card padding="md">
         {loading ? (
           <LoadingSkeleton rows={5} />
+        ) : unsupported ? (
+          <EndpointUnsupportedState
+            title="بخش مدیریت برندها در سرور API هنوز فعال نشده است"
+            description="رابط مدیریت برندها آماده است، اما مسیر برندها در Backend فعال نشده است."
+            endpointHint="GET /api/admin/brands"
+            onRetry={() => void loadBrands()}
+          />
         ) : error ? (
           <ErrorState message={error} onRetry={() => void loadBrands()} />
         ) : brands.length === 0 ? (

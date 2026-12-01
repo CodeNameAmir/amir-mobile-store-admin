@@ -28,6 +28,7 @@ import type {
   ImeiBatchInput,
   ImeiDeviceRecord,
   ImeiDeviceStatus,
+  ManualOrderInput,
   NewsletterSubscriber,
   OrderRecord,
   OrderReturnRecord,
@@ -709,10 +710,13 @@ export const adminApi = {
 
   // V3 Brands
   async listBrands(): Promise<{ brands: BrandItem[] }> {
-    const raw = await requestJson<unknown>('/api/admin/brands');
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/brands', method: 'GET' },
+      { path: '/api/brands', method: 'GET' },
+    ]);
     const { items } = parseListWithTotal(
       raw,
-      ['brands'],
+      ['brands', 'items'],
       normalizeBrand,
       'پاسخ سرور برای فهرست برندها معتبر نیست.'
     );
@@ -720,10 +724,18 @@ export const adminApi = {
   },
 
   async saveBrand(input: BrandInput): Promise<{ brand: BrandItem }> {
-    const raw = await requestJson<unknown>('/api/admin/brands', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
+    const body = JSON.stringify(input);
+    const encodedId = input.id ? encodeURIComponent(input.id) : '';
+    const raw = encodedId
+      ? await requestWithRouteFallbacks<unknown>([
+          { path: `/api/admin/brands/${encodedId}`, method: 'PATCH', body },
+          { path: `/api/admin/brands/${encodedId}`, method: 'PUT', body },
+          { path: '/api/admin/brands', method: 'POST', body },
+        ])
+      : await requestJson<unknown>('/api/admin/brands', {
+          method: 'POST',
+          body,
+        });
     invalidateCachePrefix('brands:');
     invalidateCachePrefix('audit-logs:');
     return {
@@ -737,10 +749,11 @@ export const adminApi = {
   },
 
   async deleteBrand(id: string): Promise<{ deleted?: boolean; ok?: boolean }> {
-    const res = await requestJson<{ deleted?: boolean; ok?: boolean }>(
-      `/api/admin/brands/${encodeURIComponent(id)}`,
-      { method: 'DELETE' }
-    );
+    const encoded = encodeURIComponent(id);
+    const res = await requestWithRouteFallbacks<{ deleted?: boolean; ok?: boolean }>([
+      { path: `/api/admin/brands/${encoded}`, method: 'DELETE' },
+      { path: `/api/brands/${encoded}`, method: 'DELETE' },
+    ]);
     invalidateCachePrefix('brands:');
     invalidateCachePrefix('audit-logs:');
     return res;
@@ -1003,6 +1016,27 @@ export const adminApi = {
     return parsePaginatedResponse(raw, normalizeOrder, ['orders'], params.pageSize ?? 12);
   },
 
+  async createOrder(input: ManualOrderInput): Promise<{ order: OrderRecord }> {
+    const body = JSON.stringify(input);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/orders', method: 'POST', body },
+      { path: '/api/orders', method: 'POST', body },
+    ]);
+    invalidateCachePrefix('orders:');
+    invalidateCachePrefix('dashboard:');
+    invalidateCachePrefix('products:');
+    invalidateCachePrefix('customers:');
+    invalidateCachePrefix('audit-logs:');
+    return {
+      order: parseEntityWrapper(
+        raw,
+        ['order', 'data'],
+        normalizeOrder,
+        'پاسخ سرور پس از ثبت سفارش دستی معتبر نیست.'
+      ),
+    };
+  },
+
   async getOrder(orderCode: string): Promise<{ order: OrderRecord }> {
     const cleanCode = orderCode.trim().replace(/^#/, '');
     const raw = await requestJson<unknown>(
@@ -1085,6 +1119,9 @@ export const adminApi = {
   ): Promise<{ order: OrderRecord | null }> {
     const cleanCode = orderCode.trim().replace(/^#/, '');
     const cleanId = orderId?.trim();
+    const encodedCode = encodeURIComponent(cleanCode);
+    const encodedId = cleanId && cleanId !== cleanCode ? encodeURIComponent(cleanId) : null;
+
     const cancelBody = JSON.stringify({
       reason: payload.reason,
       cancellationReason: payload.reason,
@@ -1092,25 +1129,48 @@ export const adminApi = {
     });
     const fallbackPatchBody = JSON.stringify({
       status: 'cancelled',
+      reason: payload.reason,
       cancellationReason: payload.reason,
+      restoreStock: payload.restoreStock !== false,
       adminNote: `لغو سفارش: ${payload.reason}`,
     });
 
     const attempts: Array<{ path: string; method: string; body: string }> = [
-      { path: `/api/admin/orders/${encodeURIComponent(cleanCode)}/cancel`, method: 'POST', body: cancelBody },
+      { path: `/api/admin/orders/${encodedCode}/cancel`, method: 'POST', body: cancelBody },
     ];
-    if (cleanId && cleanId !== cleanCode) {
+    if (encodedId) {
       attempts.push({
-        path: `/api/admin/orders/${encodeURIComponent(cleanId)}/cancel`,
+        path: `/api/admin/orders/${encodedId}/cancel`,
         method: 'POST',
         body: cancelBody,
       });
     }
-    attempts.push({
-      path: `/api/admin/orders/${encodeURIComponent(cleanCode)}`,
-      method: 'PATCH',
-      body: fallbackPatchBody,
-    });
+    attempts.push(
+      { path: `/api/admin/orders/${encodedCode}/cancel`, method: 'PATCH', body: cancelBody },
+      ...(encodedId
+        ? [{ path: `/api/admin/orders/${encodedId}/cancel`, method: 'PATCH', body: cancelBody }]
+        : []),
+      { path: `/api/admin/orders/${encodedCode}/cancel`, method: 'PUT', body: cancelBody },
+      ...(encodedId
+        ? [{ path: `/api/admin/orders/${encodedId}/cancel`, method: 'PUT', body: cancelBody }]
+        : []),
+      { path: `/api/admin/orders/${encodedCode}`, method: 'PATCH', body: fallbackPatchBody },
+      { path: `/api/admin/orders/${encodedCode}/status`, method: 'PATCH', body: fallbackPatchBody },
+      ...(encodedId
+        ? [
+            { path: `/api/admin/orders/${encodedId}`, method: 'PATCH', body: fallbackPatchBody },
+            { path: `/api/admin/orders/${encodedId}/status`, method: 'PATCH', body: fallbackPatchBody },
+          ]
+        : []),
+      { path: `/api/admin/orders/${encodedCode}`, method: 'PUT', body: fallbackPatchBody },
+      { path: `/api/admin/orders/${encodedCode}/status`, method: 'PUT', body: fallbackPatchBody },
+      ...(encodedId
+        ? [
+            { path: `/api/admin/orders/${encodedId}`, method: 'PUT', body: fallbackPatchBody },
+            { path: `/api/admin/orders/${encodedId}/status`, method: 'PUT', body: fallbackPatchBody },
+          ]
+        : [])
+    );
 
     const raw = await requestWithRouteFallbacks<unknown>(attempts);
     invalidateCachePrefix('orders:');
@@ -1457,6 +1517,8 @@ export const adminApi = {
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/reviews/${encoded}`, method: 'PATCH', body },
       { path: `/api/admin/product-reviews/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/reviews/${encoded}`, method: 'PUT', body },
+      { path: `/api/admin/product-reviews/${encoded}`, method: 'PUT', body },
     ]);
     invalidateCachePrefix('reviews:');
     invalidateCachePrefix('audit-logs:');
@@ -1924,11 +1986,17 @@ export const adminApi = {
       page: params.page,
       pageSize: params.pageSize,
     });
-    const raw = await requestJson<unknown>(`/api/admin/questions${qs}`);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/questions${qs}`, method: 'GET' },
+      { path: `/api/admin/product-questions${qs}`, method: 'GET' },
+      { path: `/api/admin/qa${qs}`, method: 'GET' },
+      { path: `/api/admin/support/questions${qs}`, method: 'GET' },
+      { path: `/api/questions${qs}`, method: 'GET' },
+    ]);
     return parsePaginatedResponse(
       raw,
       normalizeProductQuestion,
-      ['questions', 'productQuestions'],
+      ['questions', 'productQuestions', 'product_questions', 'qa'],
       params.pageSize ?? 15
     );
   },
@@ -1937,10 +2005,18 @@ export const adminApi = {
     id: string,
     payload: { answer: string; isPublished: boolean }
   ): Promise<{ question: ProductQuestion }> {
-    const raw = await requestJson<unknown>(`/api/admin/questions/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    const encoded = encodeURIComponent(id);
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/questions/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/product-questions/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/qa/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/support/questions/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/questions/${encoded}/answer`, method: 'PATCH', body },
+      { path: `/api/admin/questions/${encoded}`, method: 'PUT', body },
+      { path: `/api/admin/product-questions/${encoded}`, method: 'PUT', body },
+      { path: `/api/admin/questions/${encoded}/answer`, method: 'POST', body },
+    ]);
     invalidateCachePrefix('questions:');
     invalidateCachePrefix('audit-logs:');
     return {
@@ -1954,10 +2030,13 @@ export const adminApi = {
   },
 
   async deleteQuestion(id: string): Promise<{ deleted?: boolean; ok?: boolean }> {
-    const res = await requestJson<{ deleted?: boolean; ok?: boolean }>(
-      `/api/admin/questions/${encodeURIComponent(id)}`,
-      { method: 'DELETE' }
-    );
+    const encoded = encodeURIComponent(id);
+    const res = await requestWithRouteFallbacks<{ deleted?: boolean; ok?: boolean }>([
+      { path: `/api/admin/questions/${encoded}`, method: 'DELETE' },
+      { path: `/api/admin/product-questions/${encoded}`, method: 'DELETE' },
+      { path: `/api/admin/qa/${encoded}`, method: 'DELETE' },
+      { path: `/api/admin/support/questions/${encoded}`, method: 'DELETE' },
+    ]);
     invalidateCachePrefix('questions:');
     invalidateCachePrefix('audit-logs:');
     return res;

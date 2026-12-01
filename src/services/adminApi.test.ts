@@ -725,3 +725,175 @@ test('adminApi Homepage Hero Slider CRUD, reorder, and reset send credentials: i
   }
 });
 
+test('adminApi cancelOrder fallback, createOrder, listQuestions fallback, and brands PATCH work across route variations', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ pathname: string; method: string; body?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ pathname, method, body });
+
+    // Simulate backend without /cancel endpoint, supporting PATCH /api/admin/orders/:code
+    if (pathname === '/api/admin/orders/AMIR-777' && method === 'PATCH') {
+      return new Response(
+        JSON.stringify({
+          order: {
+            id: 'ord-777',
+            order_code: 'AMIR-777',
+            status: 'cancelled',
+            cancellation_reason: 'انصراف خریدار',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Manual order fallback to POST /api/orders when /api/admin/orders is 404
+    if (pathname === '/api/orders' && method === 'POST') {
+      const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          order: {
+            id: 'ord-manual-1',
+            orderCode: parsed.orderCode,
+            customerName: parsed.customerName,
+            customerPhone: parsed.customerPhone,
+            totalAmount: parsed.totalAmount,
+            status: parsed.status,
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Q&A fallback route /api/admin/product-questions with nested products join
+    if (pathname === '/api/admin/product-questions' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          productQuestions: [
+            {
+              id: 'q-99',
+              product_id: 'iphone-16',
+              products: { name_fa: 'آیفون ۱۶' },
+              author_name: 'رضا',
+              question_text: 'رجیستر شده است؟',
+              answer_text: null,
+              is_published: false,
+              created_at: '2026-12-01T08:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 15,
+          totalPages: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Review update verifying both booleans are present
+    if (pathname === '/api/admin/reviews/rev-1' && method === 'PATCH') {
+      const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
+      if (typeof parsed.isApproved !== 'boolean') {
+        return new Response(
+          JSON.stringify({ error: 'وضعیت تایید دیدگاه (isApproved) باید به‌صورت boolean ارسال شود.' }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          review: {
+            id: 'rev-1',
+            product_id: 'iphone-16',
+            author: 'مریم',
+            rating: 5,
+            comment: 'عالی',
+            is_approved: parsed.isApproved,
+            verified: Boolean(parsed.verified),
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Brand update via PATCH /api/admin/brands/:id
+    if (pathname === '/api/admin/brands/b-apple' && method === 'PATCH') {
+      return new Response(
+        JSON.stringify({
+          brand: { id: 'b-apple', name: 'Apple', label_fa: 'اپل', slug: 'apple', sort_order: 1, is_featured: true, is_active: true },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: 'مسیر API درخواست‌شده در سرور یافت نشد.' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const cancelled = await adminApi.cancelOrder(
+      'AMIR-777',
+      { reason: 'انصراف خریدار', restoreStock: true },
+      'ord-777'
+    );
+    assert.equal(cancelled.order?.status, 'cancelled');
+    assert.ok(calls.some((c) => c.pathname === '/api/admin/orders/AMIR-777' && c.method === 'PATCH'));
+
+    const createdOrder = await adminApi.createOrder({
+      orderCode: 'AMIR-M-100',
+      customerName: 'سینا کریمی',
+      customerPhone: '09120001122',
+      city: 'تهران',
+      shippingAddress: 'خیابان آزادی، پلاک ۱۰',
+      deliverySlot: 'express',
+      subtotal: 12_000_000,
+      totalAmount: 12_000_000,
+      status: 'paid',
+      items: [
+        {
+          productId: 'p1',
+          nameFa: 'گوشی تست',
+          brand: 'Apple',
+          colorName: 'مشکی',
+          storageLabel: '128GB',
+          warranty: '۱۸ ماهه',
+          unitPrice: 12_000_000,
+          qty: 1,
+        },
+      ],
+    });
+    assert.equal(createdOrder.order?.orderCode, 'AMIR-M-100');
+
+    const qaList = await adminApi.listQuestions({ page: 1, pageSize: 15 });
+    assert.equal(qaList.items.length, 1);
+    assert.equal(qaList.items[0].productNameFa, 'آیفون ۱۶');
+    assert.equal(qaList.items[0].question, 'رجیستر شده است؟');
+
+    const reviewRes = await adminApi.updateReview('rev-1', { isApproved: false, verified: true });
+    assert.equal(reviewRes.review.verified, true);
+    assert.equal(reviewRes.review.isApproved, false);
+
+    const savedBrand = await adminApi.saveBrand({
+      id: 'b-apple',
+      name: 'Apple',
+      labelFa: 'اپل',
+      slug: 'apple',
+      sortOrder: 1,
+      isFeatured: true,
+      isActive: true,
+    });
+    assert.equal(savedBrand.brand.id, 'b-apple');
+    assert.ok(calls.some((c) => c.pathname === '/api/admin/brands/b-apple' && c.method === 'PATCH'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+

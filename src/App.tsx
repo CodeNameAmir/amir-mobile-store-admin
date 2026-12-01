@@ -52,7 +52,7 @@ function AppRoutes() {
           productId={decodeURIComponent(productEditMatch[1])}
         />
       );
-    } else if (pathname === '/catalog') {
+    } else if (pathname === '/catalog' || pathname === '/brands') {
       content = <CatalogPage />;
     } else if (pathname === '/inventory') {
       content = <InventoryPage />;

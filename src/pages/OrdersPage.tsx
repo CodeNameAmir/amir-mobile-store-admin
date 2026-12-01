@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Eye, EyeOff, Search } from 'lucide-react';
+import { Download, Eye, EyeOff, Plus, Search } from 'lucide-react';
 import type { DeliverySlot, OrderRecord, OrderStatus } from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
@@ -23,6 +23,7 @@ import { Pagination } from '../components/ui/Pagination';
 import { OrderPaymentBadge, OrderStatusBadge } from '../components/ui/StatusBadge';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
 import { OrderDetailDrawer } from '../components/orders/OrderDetailDrawer';
+import { ManualOrderModal } from '../components/orders/ManualOrderModal';
 
 export function OrdersPage() {
   const { searchParams } = useRouter();
@@ -43,6 +44,7 @@ export function OrdersPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
 
   const canUpdateOrders = can('orders.update');
   const canCancelOrders = can('orders.cancel');
@@ -276,6 +278,17 @@ export function OrdersPage() {
             >
               خروجی CSV سفارش‌ها
             </Button>
+            {canUpdateOrders && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => setManualModalOpen(true)}
+                icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                ثبت سفارش دستی
+              </Button>
+            )}
           </div>
         </div>
 
@@ -449,6 +462,15 @@ export function OrdersPage() {
         onClose={() => setSelectedOrder(null)}
         onUpdateOrder={handleUpdateOrder}
         onCancelOrder={handleCancelOrder}
+      />
+
+      <ManualOrderModal
+        open={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        onCreated={async () => {
+          setPage(1);
+          await loadOrders(true);
+        }}
       />
     </div>
   );

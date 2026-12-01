@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Download,
   Package,
   RefreshCw,
 } from 'lucide-react';
-import type { DashboardData, DashboardGranularity, OrderStatus } from '../types/admin';
+import type {
+  DashboardData,
+  DashboardGranularity,
+  OrderRecord,
+  OrderStatus,
+  RevenueSeriesPoint,
+} from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
 import { ApiError } from '../services/apiClient';
@@ -22,179 +28,18 @@ import {
   ORDER_STATUS_LABELS,
   toPersianDigits,
 } from '../utils/formatters';
+import {
+  computePeriodicSalesMetrics,
+  mergeServerAndOrderPeriodicMetrics,
+  resolveDashboardSeries,
+} from '../utils/salesAnalytics';
 import { maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { OrderPaymentBadge, OrderStatusBadge, StockStatusTag } from '../components/ui/StatusBadge';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
 import { ProductThumb } from '../components/ui/ProductThumb';
-
-function RevenueTrendChart({ data }: { data?: DashboardData['revenueSeries'] | null }) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const safeData = Array.isArray(data) ? data : [];
-
-  if (safeData.length === 0) {
-    return (
-      <EmptyState
-        title="داده‌ای برای نمودار روند فروش ثبت نشده است"
-        description="با ثبت سفارش‌های جدید، نمودار فروش به‌صورت خودکار ترسیم می‌شود."
-      />
-    );
-  }
-
-  const width = 640;
-  const height = 220;
-  const padX = 28;
-  const padTop = 20;
-  const padBottom = 34;
-  const plotW = width - padX * 2;
-  const plotH = height - padTop - padBottom;
-
-  const maxRev = Math.max(
-    ...safeData.map((d) => (Number.isFinite(d.revenue) ? d.revenue : 0)),
-    1
-  );
-
-  const points = safeData.map((point, idx) => {
-    const rev = Number.isFinite(point.revenue) ? point.revenue : 0;
-    const x =
-      safeData.length === 1
-        ? padX + plotW / 2
-        : padX + (idx / (safeData.length - 1)) * plotW;
-    const y = padTop + plotH - (rev / maxRev) * plotH;
-    return {
-      x,
-      y,
-      label: point.label || '—',
-      revenue: rev,
-      ordersCount: Number.isFinite(point.ordersCount) ? point.ordersCount : 0,
-    };
-  });
-
-  const linePath = points
-    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
-    .join(' ');
-
-  const areaPath =
-    points.length > 0
-      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
-      : '';
-
-  const activeIdx = hoveredIdx !== null && hoveredIdx < points.length ? hoveredIdx : points.length - 1;
-  const activePoint = points[activeIdx];
-
-  return (
-    <div className="space-y-4">
-      {activePoint && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#f6f6f7] border border-black/[0.06] text-xs">
-          <div className="flex items-center gap-2 text-[#52565e]">
-            <span className="h-2 w-2 rounded-full bg-[#0f49bd]" aria-hidden="true" />
-            <span>بازه:</span>
-            <span className="font-medium text-[#111315]">{activePoint.label}</span>
-          </div>
-          <div className="flex items-center gap-4 tabular-nums-fa">
-            <span className="font-semibold text-[#0f49bd]">
-              {formatToman(activePoint.revenue)}
-            </span>
-            <span className="text-[#52565e]">
-              {toPersianDigits(activePoint.ordersCount)} سفارش
-            </span>
-          </div>
-        </div>
-      )}
-
-      <div className="w-full overflow-x-auto">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full min-w-[440px] h-56"
-          role="img"
-          aria-label="نمودار روند فروش سفارش‌ها"
-        >
-          {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-            const y = padTop + plotH * (1 - ratio);
-            return (
-              <line
-                key={ratio}
-                x1={padX}
-                y1={y}
-                x2={width - padX}
-                y2={y}
-                stroke="#111315"
-                strokeOpacity="0.08"
-                strokeDasharray="3 4"
-              />
-            );
-          })}
-
-          {activePoint && (
-            <line
-              x1={activePoint.x}
-              y1={padTop}
-              x2={activePoint.x}
-              y2={padTop + plotH}
-              stroke="#0f49bd"
-              strokeOpacity="0.22"
-              strokeWidth="1"
-            />
-          )}
-
-          {areaPath && <path d={areaPath} fill="#0f49bd" fillOpacity="0.045" />}
-          {linePath && (
-            <path
-              d={linePath}
-              fill="none"
-              stroke="#0f49bd"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )}
-
-          {points.map((pt, idx) => {
-            const isSelected = activeIdx === idx;
-            return (
-              <g key={`${pt.label}-${idx}`}>
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={14}
-                  fill="transparent"
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onFocus={() => setHoveredIdx(idx)}
-                />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={isSelected ? 5 : 3.5}
-                  fill={isSelected ? '#0f49bd' : '#ffffff'}
-                  stroke="#0f49bd"
-                  strokeWidth={isSelected ? 2 : 1.75}
-                  className="pointer-events-none transition-colors duration-150"
-                />
-                <text
-                  x={pt.x}
-                  y={height - 10}
-                  textAnchor="middle"
-                  className={`text-[11px] ${isSelected ? 'fill-[#111315] font-medium' : 'fill-[#7c818c]'}`}
-                >
-                  {pt.label}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-    </div>
-  );
-}
-
-const GRANULARITY_LABELS: Record<DashboardGranularity, string> = {
-  daily: 'روزانه',
-  weekly: 'هفتگی',
-  monthly: 'ماهانه',
-  annual: 'سالانه',
-};
+import { GRANULARITY_LABELS, SalesRevenueChart } from '../components/analytics/SalesRevenueChart';
 
 export function DashboardPage() {
   const { preferences, canViewFullPii } = useAuth();
@@ -204,8 +49,42 @@ export function DashboardPage() {
   const [granularity, setGranularity] = useState<DashboardGranularity>('daily');
 
   const [data, setData] = useState<DashboardData | null>(null);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [dailyBaselineSeries, setDailyBaselineSeries] = useState<RevenueSeriesPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const loadOrdersForAnalytics = useCallback(async (forceRefresh = false) => {
+    const ordersCacheKey = 'dashboard:orders:analytics:p1';
+    const cachedOrders = !forceRefresh ? getCachedValue<OrderRecord[]>(ordersCacheKey) : null;
+    if (cachedOrders) {
+      setOrders(cachedOrders.data);
+      if (cachedOrders.isFresh) return;
+    }
+
+    try {
+      const collected = await fetchWithDedupe(ordersCacheKey, async () => {
+        const firstPage = await adminApi.listOrders({ page: 1, pageSize: 100 });
+        const all = [...(firstPage.items || [])];
+        const maxExtraPages = Math.min(3, firstPage.totalPages || 1);
+        if (maxExtraPages > 1) {
+          const extra = await Promise.all(
+            Array.from({ length: maxExtraPages - 1 }, (_, i) =>
+              adminApi
+                .listOrders({ page: i + 2, pageSize: 100 })
+                .then((r) => r.items || [])
+                .catch(() => [] as OrderRecord[])
+            )
+          );
+          for (const pageItems of extra) all.push(...pageItems);
+        }
+        return all;
+      });
+      setOrders(collected);
+    } catch {
+      // Keep existing orders or server-provided recentOrders
+    }
+  }, []);
 
   const loadDashboard = useCallback(
     async (forceRefresh = false) => {
@@ -214,6 +93,9 @@ export function DashboardPage() {
 
       if (cached) {
         setData(cached.data);
+        if (granularity === 'daily' && Array.isArray(cached.data.revenueSeries)) {
+          setDailyBaselineSeries(cached.data.revenueSeries);
+        }
         setLoading(false);
         setError(null);
         if (cached.isFresh) return;
@@ -232,6 +114,9 @@ export function DashboardPage() {
           })
         );
         setData(res);
+        if (granularity === 'daily' && Array.isArray(res.revenueSeries)) {
+          setDailyBaselineSeries(res.revenueSeries);
+        }
       } catch (err) {
         if (!cached) {
           setError(err instanceof ApiError ? err.message : 'خطا در دریافت آمار داشبورد.');
@@ -246,6 +131,34 @@ export function DashboardPage() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    void loadOrdersForAnalytics();
+  }, [loadOrdersForAnalytics]);
+
+  const effectiveOrders = useMemo(() => {
+    if (orders.length > 0) return orders;
+    return Array.isArray(data?.recentOrders) ? data.recentOrders : [];
+  }, [orders, data?.recentOrders]);
+
+  const periodicMetrics = useMemo(() => {
+    const orderComputed = computePeriodicSalesMetrics(effectiveOrders);
+    if (!data?.metrics) return orderComputed;
+    return mergeServerAndOrderPeriodicMetrics(data.metrics, orderComputed);
+  }, [data?.metrics, effectiveOrders]);
+
+  const resolvedRevenueSeries = useMemo(
+    () =>
+      resolveDashboardSeries({
+        serverSeries: data?.revenueSeries,
+        dailyBaselineSeries,
+        orders: effectiveOrders,
+        granularity,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+      }),
+    [data?.revenueSeries, dailyBaselineSeries, effectiveOrders, granularity, dateFrom, dateTo]
+  );
 
   const handleExportRecentOrders = () => {
     const safeOrders = Array.isArray(data?.recentOrders) ? data.recentOrders : [];
@@ -296,7 +209,6 @@ export function DashboardPage() {
   }
 
   const metrics = data.metrics;
-  const safeRevenueSeries = Array.isArray(data.revenueSeries) ? data.revenueSeries : [];
   const safeStatusBreakdown = Array.isArray(data.statusBreakdown) ? data.statusBreakdown : [];
   const safeLowStockProducts = Array.isArray(data.lowStockProducts) ? data.lowStockProducts : [];
   const safeRecentOrders = Array.isArray(data.recentOrders) ? data.recentOrders : [];
@@ -318,12 +230,6 @@ export function DashboardPage() {
     expired: 'bg-[#9aa0ab]',
     returned: 'bg-[#d97706]',
   };
-
-  const hasExtendedPeriodicStats =
-    metrics.todayRevenue !== undefined ||
-    metrics.monthlyRevenue !== undefined ||
-    metrics.annualRevenue !== undefined ||
-    metrics.averageOrderValue !== undefined;
 
   return (
     <div className="space-y-6">
@@ -376,7 +282,10 @@ export function DashboardPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void loadDashboard(true)}
+            onClick={() => {
+              void loadDashboard(true);
+              void loadOrdersForAnalytics(true);
+            }}
             icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
           >
             به‌روزرسانی
@@ -487,48 +396,48 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Optional Extended Financial Breakdown when backend supplies periodic metrics */}
-      {hasExtendedPeriodicStats && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {metrics.todayRevenue !== undefined && (
-            <Card padding="sm" className="space-y-1">
-              <p className="text-[11px] text-[#52565e]">فروش امروز</p>
-              <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
-                {formatToman(metrics.todayRevenue)}
-              </p>
-              {metrics.todayOrders !== undefined && (
-                <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
-                  {formatPersianNumber(metrics.todayOrders)} سفارش
-                </p>
-              )}
-            </Card>
-          )}
-          {metrics.monthlyRevenue !== undefined && (
-            <Card padding="sm" className="space-y-1">
-              <p className="text-[11px] text-[#52565e]">فروش ماه جاری</p>
-              <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
-                {formatToman(metrics.monthlyRevenue)}
-              </p>
-            </Card>
-          )}
-          {metrics.annualRevenue !== undefined && (
-            <Card padding="sm" className="space-y-1">
-              <p className="text-[11px] text-[#52565e]">فروش سال جاری</p>
-              <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
-                {formatToman(metrics.annualRevenue)}
-              </p>
-            </Card>
-          )}
-          {metrics.averageOrderValue !== undefined && (
-            <Card padding="sm" className="space-y-1">
-              <p className="text-[11px] text-[#52565e]">میانگین سبد خرید (AOV)</p>
-              <p className="text-sm font-semibold text-[#0f49bd] tabular-nums-fa">
-                {formatToman(metrics.averageOrderValue)}
-              </p>
-            </Card>
-          )}
-        </div>
-      )}
+      {/* Periodic Sales Breakdown (Today, This Month, This Year, AOV) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card padding="sm" className="space-y-1">
+          <p className="text-[11px] text-[#52565e]">فروش امروز</p>
+          <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
+            {formatToman(periodicMetrics.todayRevenue)}
+          </p>
+          <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
+            {formatPersianNumber(periodicMetrics.todayOrders)} سفارش ثبت‌شده
+          </p>
+        </Card>
+
+        <Card padding="sm" className="space-y-1">
+          <p className="text-[11px] text-[#52565e]">فروش این ماه</p>
+          <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
+            {formatToman(periodicMetrics.monthlyRevenue)}
+          </p>
+          <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
+            {periodicMetrics.currentMonthLabel} · {formatPersianNumber(periodicMetrics.monthlyOrders)} سفارش
+          </p>
+        </Card>
+
+        <Card padding="sm" className="space-y-1">
+          <p className="text-[11px] text-[#52565e]">فروش امسال</p>
+          <p className="text-sm font-semibold text-[#111315] tabular-nums-fa">
+            {formatToman(periodicMetrics.annualRevenue)}
+          </p>
+          <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
+            سال {periodicMetrics.currentYearLabel} · {formatPersianNumber(periodicMetrics.annualOrders)} سفارش
+          </p>
+        </Card>
+
+        <Card padding="sm" className="space-y-1">
+          <p className="text-[11px] text-[#52565e]">میانگین سبد خرید (AOV)</p>
+          <p className="text-sm font-semibold text-[#0f49bd] tabular-nums-fa">
+            {formatToman(periodicMetrics.averageOrderValue)}
+          </p>
+          <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
+            در سفارش‌های تاییدشده
+          </p>
+        </Card>
+      </div>
 
       {/* Main Analytics + Low Stock Alerts Split */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
@@ -536,7 +445,7 @@ export function DashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[#111315]">
-                روند فروش ({GRANULARITY_LABELS[granularity]}) و ترکیب وضعیت سفارش‌ها
+                نمودار فروش ({GRANULARITY_LABELS[granularity]}) و ترکیب وضعیت سفارش‌ها
               </h2>
               <p className="mt-0.5 text-xs text-[#52565e]">
                 گزارش دوره‌ای فروش تاییدشده در فروشگاه
@@ -551,7 +460,11 @@ export function DashboardPage() {
             </Link>
           </div>
 
-          <RevenueTrendChart data={safeRevenueSeries} />
+          <SalesRevenueChart
+            data={resolvedRevenueSeries}
+            granularity={granularity}
+            onGranularityChange={setGranularity}
+          />
 
           {safeStatusBreakdown.length > 0 && (
             <div className="pt-4 border-t border-black/[0.08] grid grid-cols-2 sm:grid-cols-4 gap-4">

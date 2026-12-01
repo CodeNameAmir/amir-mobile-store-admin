@@ -88,5 +88,19 @@ test('canAccessRoute denies unauthorized granular RBAC routes', () => {
   assert.equal(canAccessRoute(accountant, '/payments'), true);
   assert.equal(canAccessRoute(accountant, '/reports'), true);
   assert.equal(canAccessRoute(accountant, '/products/new'), false);
+  assert.equal(canAccessRoute(accountant, '/brands'), false);
+  assert.equal(canAccessRoute(accountant, '/qa'), false);
   assert.equal(canAccessRoute(accountant, '/audit-logs'), false);
+
+  const catalogEditor = makeAdmin({
+    roles: ['catalog_manager'],
+    permissions: ['catalog.manage'],
+  });
+  assert.equal(canAccessRoute(catalogEditor, '/brands'), true);
+
+  const supportAgent = makeAdmin({
+    roles: ['support_agent'],
+    permissions: ['support.manage'],
+  });
+  assert.equal(canAccessRoute(supportAgent, '/qa'), true);
 });

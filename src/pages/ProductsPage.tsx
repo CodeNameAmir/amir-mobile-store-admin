@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Award,
   CheckSquare,
   Download,
   Edit3,
@@ -316,6 +317,14 @@ export function ProductsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/brands')}
+            icon={<Award className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+          >
+            مدیریت برندها
+          </Button>
           <Button
             variant="outline"
             size="sm"

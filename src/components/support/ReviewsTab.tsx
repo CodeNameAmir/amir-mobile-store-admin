@@ -75,6 +75,7 @@ export function ReviewsTab() {
     try {
       const res = await adminApi.updateReview(review.id, {
         isApproved: !review.isApproved,
+        verified: Boolean(review.verified),
       });
       setItems((prev) => prev.map((r) => (r.id === review.id ? res.review : r)));
       pushToast({
@@ -96,6 +97,7 @@ export function ReviewsTab() {
     setBusyId(review.id);
     try {
       const res = await adminApi.updateReview(review.id, {
+        isApproved: Boolean(review.isApproved),
         verified: !review.verified,
       });
       setItems((prev) => prev.map((r) => (r.id === review.id ? res.review : r)));

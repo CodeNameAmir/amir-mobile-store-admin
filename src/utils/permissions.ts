@@ -172,7 +172,9 @@ export function getRequiredPermissionsForRoute(
     return ['products.update', 'products.read'];
   }
   if (pathname.startsWith('/products')) return ['products.read'];
-  if (pathname.startsWith('/catalog')) return ['catalog.manage', 'products.read'];
+  if (pathname.startsWith('/catalog') || pathname.startsWith('/brands')) {
+    return ['catalog.manage', 'products.read'];
+  }
   if (pathname.startsWith('/inventory')) return ['inventory.read', 'inventory.adjust'];
   if (pathname.startsWith('/imei')) return ['imei.manage', 'inventory.read'];
   if (pathname.startsWith('/orders')) return ['orders.read'];
@@ -183,6 +185,7 @@ export function getRequiredPermissionsForRoute(
   if (
     pathname.startsWith('/support') ||
     pathname.startsWith('/tickets') ||
+    pathname.startsWith('/qa') ||
     pathname.startsWith('/reviews') ||
     pathname.startsWith('/newsletter')
   ) {
