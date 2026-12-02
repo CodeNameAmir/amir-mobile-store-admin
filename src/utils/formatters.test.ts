@@ -8,11 +8,13 @@ import {
   computeDiscountPercent,
   formatPersianNumber,
   formatToman,
+  formatTomanWords,
   generateIdempotencyKey,
   isValidEmail,
   isValidLoginIdentifier,
   isValidUsername,
   normalizeUsername,
+  numberToPersianWords,
   resolveOrderPaymentSummary,
   slugifyProductId,
   toEnglishDigits,
@@ -41,6 +43,15 @@ test('formatToman and formatPersianNumber use Persian numerals and separators', 
   assert.equal(formatToman(94200000), '۹۴٬۲۰۰٬۰۰۰ تومان');
   assert.equal(formatToman(0, false), '۰');
   assert.equal(formatPersianNumber(-1250), '-۱٬۲۵۰');
+});
+
+test('numberToPersianWords and formatTomanWords render Persian words accurately', () => {
+  assert.equal(numberToPersianWords(0), 'صفر');
+  assert.equal(numberToPersianWords(1_250_000), 'یک میلیون و دویست و پنجاه هزار');
+  assert.equal(numberToPersianWords(94_200_000), 'نود و چهار میلیون و دویست هزار');
+  assert.equal(numberToPersianWords(-500_000), 'منفی پانصد هزار');
+  assert.equal(formatTomanWords(1_500_000_000), 'یک میلیارد و پانصد میلیون تومان');
+  assert.equal(formatTomanWords(45_000, false), 'چهل و پنج هزار');
 });
 
 test('slugifyProductId and computeDiscountPercent calculate accurately', () => {

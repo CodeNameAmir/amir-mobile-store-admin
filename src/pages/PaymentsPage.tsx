@@ -21,14 +21,15 @@ import {
   downloadCsvFile,
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   PAYMENT_TX_STATUS_LABELS,
   RECONCILIATION_LABELS,
   toEnglishDigits,
-  toPersianDigits,
 } from '../utils/formatters';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { PriceInput } from '../components/ui/PriceInput';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import {
@@ -362,7 +363,10 @@ export function PaymentsPage() {
                           </p>
                         </td>
                         <td className="py-3 px-3 font-semibold text-[#111315] tabular-nums-fa whitespace-nowrap">
-                          {formatToman(tx.amountToman)}
+                          <p>{formatToman(tx.amountToman)}</p>
+                          <p className="text-[10px] font-normal text-[#7c818c]">
+                            {formatTomanWords(tx.amountToman)}
+                          </p>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
                           <StatusTag tone={STATUS_TONE[tx.status]}>
@@ -474,21 +478,11 @@ export function PaymentsPage() {
             <label htmlFor="ref-amount" className="block text-xs font-medium text-[#111315] mb-1.5">
               مبلغ استرداد (تومان) *
             </label>
-            <input
+            <PriceInput
               id="ref-amount"
-              type="number"
-              min={1}
-              max={refundTarget?.amountToman}
-              dir="ltr"
-              value={refundAmount}
-              onChange={(e) => setRefundAmount(e.target.value)}
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              value={Number(toEnglishDigits(refundAmount)) || 0}
+              onChange={(val) => setRefundAmount(String(val ?? 0))}
             />
-            {Number(toEnglishDigits(refundAmount)) > 0 && (
-              <p className="mt-1 text-[11px] text-[#52565e] tabular-nums-fa">
-                {formatToman(Number(toEnglishDigits(refundAmount)))}
-              </p>
-            )}
           </div>
 
           <div>

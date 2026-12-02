@@ -22,6 +22,7 @@ import { SupportHubPage } from './pages/SupportHubPage';
 import { ContentHubPage } from './pages/ContentHubPage';
 import { HomeSlidesPage } from './pages/HomeSlidesPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { BackInStockPage } from './pages/BackInStockPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function AppRoutes() {
@@ -66,6 +67,8 @@ function AppRoutes() {
       content = <ReturnsPage />;
     } else if (pathname === '/coupons') {
       content = <CouponsPage />;
+    } else if (pathname === '/back-in-stock' || pathname === '/stock-notifications') {
+      content = <BackInStockPage />;
     } else if (pathname === '/customers') {
       content = <CustomersPage />;
     } else if (

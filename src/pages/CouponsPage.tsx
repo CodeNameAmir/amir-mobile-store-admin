@@ -1,6 +1,25 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Edit3, History, Plus, RefreshCw, Search, TicketPercent, Trash2 } from 'lucide-react';
-import type { CouponDiscountType, CouponInput, CouponItem, CouponRedemption } from '../types/admin';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  Edit3,
+  History,
+  Mail,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  TicketPercent,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type {
+  AdminCustomerSummary,
+  CouponDiscountType,
+  CouponEmailRecipientMode,
+  CouponInput,
+  CouponItem,
+  CouponRedemption,
+} from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useToast } from '../context/ToastContext';
@@ -8,6 +27,8 @@ import {
   COUPON_TYPE_LABELS,
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
+  isValidEmail,
   toEnglishDigits,
   toPersianDigits,
   validateCouponInput,
@@ -15,6 +36,7 @@ import {
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { PriceInput } from '../components/ui/PriceInput';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { SwitchToggle } from '../components/ui/SwitchToggle';
@@ -32,6 +54,8 @@ const EMPTY_COUPON: CouponInput = {
   maxDiscount: null,
   minOrderAmount: 0,
   isActive: true,
+  firstPurchaseOnly: false,
+  allowedUserIds: [],
   descriptionFa: '',
   startsAt: null,
   expiresAt: null,
@@ -72,6 +96,34 @@ export function CouponsPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyUnsupported, setHistoryUnsupported] = useState(false);
 
+  const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
+  const [customersLoading, setCustomersLoading] = useState(false);
+  const [userPickerSearch, setUserPickerSearch] = useState('');
+
+  const [emailModalCoupon, setEmailModalCoupon] = useState<CouponItem | null>(null);
+  const [emailRecipientMode, setEmailRecipientMode] =
+    useState<CouponEmailRecipientMode>('all_customers');
+  const [emailSelectedUserIds, setEmailSelectedUserIds] = useState<string[]>([]);
+  const [emailCustomerSearch, setEmailCustomerSearch] = useState('');
+  const [customEmailsRaw, setCustomEmailsRaw] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailMessage, setEmailMessage] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+
+  const loadCustomersForPicker = useCallback(async () => {
+    if (customers.length > 0 || customersLoading) return;
+    setCustomersLoading(true);
+    try {
+      const res = await adminApi.listCustomers({ page: 1, pageSize: 100 });
+      setCustomers(Array.isArray(res.items) ? res.items : []);
+    } catch {
+      // Optional customer list for targeting/emailing
+    } finally {
+      setCustomersLoading(false);
+    }
+  }, [customers.length, customersLoading]);
+
   const loadCoupons = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -101,9 +153,11 @@ export function CouponsPage() {
   const openCreateModal = () => {
     setEditingCode(null);
     setForm(EMPTY_COUPON);
+    setUserPickerSearch('');
     setFormErrors({});
     setServerError(null);
     setModalOpen(true);
+    void loadCustomersForPicker();
   };
 
   const openEditModal = (coupon: CouponItem) => {
@@ -115,15 +169,59 @@ export function CouponsPage() {
       maxDiscount: coupon.maxDiscount ?? null,
       minOrderAmount: coupon.minOrderAmount,
       isActive: coupon.isActive,
+      firstPurchaseOnly: Boolean(coupon.firstPurchaseOnly),
+      allowedUserIds:
+        Array.isArray(coupon.allowedUserIds) && coupon.allowedUserIds.length > 0
+          ? coupon.allowedUserIds
+          : Array.isArray(coupon.allowedUsers)
+            ? coupon.allowedUsers.map((u) => u.id)
+            : [],
       descriptionFa: coupon.descriptionFa,
       startsAt: toDateTimeLocalValue(coupon.startsAt) || null,
       expiresAt: toDateTimeLocalValue(coupon.expiresAt) || null,
       usageLimit: coupon.usageLimit ?? null,
       perUserLimit: coupon.perUserLimit ?? null,
     });
+    setUserPickerSearch('');
     setFormErrors({});
     setServerError(null);
     setModalOpen(true);
+    void loadCustomersForPicker();
+  };
+
+  const openEmailModal = (coupon: CouponItem) => {
+    void loadCustomersForPicker();
+    const targetedIds =
+      Array.isArray(coupon.allowedUserIds) && coupon.allowedUserIds.length > 0
+        ? coupon.allowedUserIds
+        : Array.isArray(coupon.allowedUsers)
+          ? coupon.allowedUsers.map((u) => u.id)
+          : [];
+    setEmailModalCoupon(coupon);
+    setEmailRecipientMode(targetedIds.length > 0 ? 'targeted' : 'all_customers');
+    setEmailSelectedUserIds(targetedIds);
+    setEmailCustomerSearch('');
+    setCustomEmailsRaw('');
+    setEmailError(null);
+    const benefitText =
+      coupon.discountType === 'percent'
+        ? `${toPersianDigits(coupon.discountValue)}٪ تخفیف`
+        : `${formatToman(coupon.discountValue)} (${formatTomanWords(coupon.discountValue)}) تخفیف`;
+    setEmailSubject(`کد تخفیف اختصاصی فروشگاه موبایل امیر: ${coupon.code}`);
+    setEmailMessage(
+      [
+        `مشتری گرامی،`,
+        `کد تخفیف «${coupon.code}» با امتیاز ${benefitText} برای شما فعال شده است.`,
+        coupon.firstPurchaseOnly ? 'این کد ویژه اولین خرید شما در فروشگاه است.' : '',
+        coupon.minOrderAmount > 0
+          ? `حداقل مبلغ سفارش برای استفاده: ${formatToman(coupon.minOrderAmount)} (${formatTomanWords(coupon.minOrderAmount)})`
+          : '',
+        coupon.expiresAt ? `مهلت استفاده تا ${formatPersianDateTime(coupon.expiresAt)}` : '',
+        'فروشگاه موبایل امیر',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
   };
 
   const openHistoryModal = async (code: string) => {
@@ -160,6 +258,8 @@ export function CouponsPage() {
           : null,
       minOrderAmount: Math.max(0, Number(form.minOrderAmount) || 0),
       isActive: Boolean(form.isActive),
+      firstPurchaseOnly: Boolean(form.firstPurchaseOnly),
+      allowedUserIds: Array.isArray(form.allowedUserIds) ? form.allowedUserIds : [],
       descriptionFa: (form.descriptionFa || '').trim(),
       startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
       expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
@@ -240,6 +340,108 @@ export function CouponsPage() {
       (c.descriptionFa || '').toLowerCase().includes(q)
     );
   });
+
+  const filteredPickerCustomers = useMemo(() => {
+    const q = userPickerSearch.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter((c) =>
+      `${c.fullName} ${c.email} ${c.phone} ${c.username || ''}`.toLowerCase().includes(q)
+    );
+  }, [customers, userPickerSearch]);
+
+  const filteredEmailCustomers = useMemo(() => {
+    const withEmail = customers.filter((c) => Boolean(c.email));
+    const q = emailCustomerSearch.trim().toLowerCase();
+    if (!q) return withEmail;
+    return withEmail.filter((c) =>
+      `${c.fullName} ${c.email} ${c.phone}`.toLowerCase().includes(q)
+    );
+  }, [customers, emailCustomerSearch]);
+
+  const toggleAllowedUser = (userId: string) => {
+    setForm((prev) => {
+      const current = prev.allowedUserIds ?? [];
+      return {
+        ...prev,
+        allowedUserIds: current.includes(userId)
+          ? current.filter((id) => id !== userId)
+          : [...current, userId],
+      };
+    });
+  };
+
+  const handleSendCouponEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!emailModalCoupon) return;
+    if (!emailSubject.trim() || !emailMessage.trim()) {
+      setEmailError('لطفاً عنوان و متن ایمیل را کامل وارد کنید.');
+      return;
+    }
+
+    let customEmails: string[] | undefined;
+    if (emailRecipientMode === 'custom') {
+      const parsed = Array.from(
+        new Set(
+          customEmailsRaw
+            .split(/[\n,;،\s]+/)
+            .map((item) => item.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      if (parsed.length === 0) {
+        setEmailError('حداقل یک آدرس ایمیل معتبر وارد کنید.');
+        return;
+      }
+      const invalid = parsed.filter((em) => !isValidEmail(em));
+      if (invalid.length > 0) {
+        setEmailError(`ایمیل نامعتبر: ${invalid[0]}`);
+        return;
+      }
+      customEmails = parsed;
+    }
+
+    if (emailRecipientMode === 'selected' && emailSelectedUserIds.length === 0) {
+      setEmailError('حداقل یک مشتری را برای ارسال ایمیل انتخاب کنید.');
+      return;
+    }
+
+    setEmailError(null);
+    setSendingEmail(true);
+    try {
+      const targetUserIds =
+        emailRecipientMode === 'targeted'
+          ? emailModalCoupon.allowedUserIds
+          : emailRecipientMode === 'selected'
+            ? emailSelectedUserIds
+            : undefined;
+
+      const res = await adminApi.sendCouponEmail(emailModalCoupon.code, {
+        recipientMode: emailRecipientMode,
+        recipientUserIds: targetUserIds,
+        recipientEmails: customEmails,
+        subject: emailSubject.trim(),
+        message: emailMessage.trim(),
+      });
+      pushToast({
+        tone: 'success',
+        title: 'ارسال ایمیل کد تخفیف انجام شد',
+        description:
+          res.message ||
+          `کد ${emailModalCoupon.code} برای ${toPersianDigits(res.sentCount)} گیرنده ارسال شد.`,
+      });
+      setEmailModalCoupon(null);
+    } catch (err) {
+      setEmailError(
+        isEndpointUnsupportedError(err)
+          ? 'مسیر POST /api/admin/coupons/:code/send-email هنوز در سرور بک‌اند ثبت نشده است.'
+          : err instanceof ApiError
+            ? err.message
+            : 'خطا در ارسال ایمیل کد تخفیف.'
+      );
+    } finally {
+      setSendingEmail(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -362,20 +564,39 @@ export function CouponsPage() {
                         {coupon.code}
                       </span>
                       {coupon.descriptionFa && (
-                        <p className="text-[11px] text-[#52565e] mt-0.5 max-w-[200px] truncate">
+                        <p className="text-[11px] text-[#52565e] mt-0.5 max-w-[220px] truncate">
                           {coupon.descriptionFa}
                         </p>
                       )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {coupon.firstPurchaseOnly && (
+                          <StatusTag tone="info">اولین خرید</StatusTag>
+                        )}
+                        {coupon.allowedUserIds && coupon.allowedUserIds.length > 0 ? (
+                          <StatusTag tone="warning">
+                            اختصاصی ({toPersianDigits(coupon.allowedUserIds.length)} کاربر)
+                          </StatusTag>
+                        ) : (
+                          <span className="text-[10px] text-[#7c818c]">عمومی (همه کاربران)</span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap tabular-nums-fa">
-                      <span className="font-semibold text-[#111315]">
-                        {coupon.discountType === 'percent'
-                          ? `${toPersianDigits(coupon.discountValue)}٪`
-                          : formatToman(coupon.discountValue)}
-                      </span>
-                      <span className="mr-1.5 text-[11px] text-[#52565e]">
-                        ({COUPON_TYPE_LABELS[coupon.discountType]})
-                      </span>
+                      <div>
+                        <span className="font-semibold text-[#111315]">
+                          {coupon.discountType === 'percent'
+                            ? `${toPersianDigits(coupon.discountValue)}٪`
+                            : formatToman(coupon.discountValue)}
+                        </span>
+                        <span className="mr-1.5 text-[11px] text-[#52565e]">
+                          ({COUPON_TYPE_LABELS[coupon.discountType]})
+                        </span>
+                      </div>
+                      {coupon.discountType === 'fixed' && coupon.discountValue > 0 && (
+                        <p className="text-[10px] text-[#7c818c] mt-0.5">
+                          {formatTomanWords(coupon.discountValue)}
+                        </p>
+                      )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-[#52565e] tabular-nums-fa">
                       <div>
@@ -421,6 +642,15 @@ export function CouponsPage() {
                           type="button"
                           variant="outline"
                           size="sm"
+                          onClick={() => openEmailModal(coupon)}
+                          icon={<Mail className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+                        >
+                          ارسال ایمیل
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           onClick={() => void openHistoryModal(coupon.code)}
                           icon={<History className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
                         >
@@ -460,7 +690,7 @@ export function CouponsPage() {
         onClose={() => setModalOpen(false)}
         title={editingCode ? `ویرایش کد تخفیف ${editingCode}` : 'ایجاد کد تخفیف جدید'}
         subtitle="پیکربندی قوانین محاسبه تخفیف در سبد خرید مشتریان"
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-2xl"
         footer={
           <>
             <Button
@@ -536,21 +766,30 @@ export function CouponsPage() {
               <label htmlFor="cp-value" className="block text-xs font-medium text-[#111315] mb-1.5">
                 {form.discountType === 'percent' ? 'درصد تخفیف (۱ تا ۱۰۰) *' : 'مبلغ تخفیف (تومان) *'}
               </label>
-              <input
-                id="cp-value"
-                type="number"
-                min={1}
-                max={form.discountType === 'percent' ? 100 : undefined}
-                dir="ltr"
-                value={form.discountValue || ''}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    discountValue: Number(toEnglishDigits(e.target.value)) || 0,
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
-              />
+              {form.discountType === 'percent' ? (
+                <input
+                  id="cp-value"
+                  type="number"
+                  min={1}
+                  max={100}
+                  dir="ltr"
+                  value={form.discountValue || ''}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      discountValue: Number(toEnglishDigits(e.target.value)) || 0,
+                    }))
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                />
+              ) : (
+                <PriceInput
+                  id="cp-value"
+                  value={form.discountValue}
+                  onChange={(val) => setForm((p) => ({ ...p, discountValue: val ?? 0 }))}
+                  placeholder="مثلاً ۵۰۰٬۰۰۰"
+                />
+              )}
               {formErrors.discountValue && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.discountValue}</p>
               )}
@@ -560,19 +799,13 @@ export function CouponsPage() {
               <label htmlFor="cp-max" className="block text-xs font-medium text-[#111315] mb-1.5">
                 سقف مبلغ تخفیف (تومان)
               </label>
-              <input
+              <PriceInput
                 id="cp-max"
-                type="number"
-                min={0}
-                dir="ltr"
+                nullable
                 disabled={form.discountType === 'fixed'}
-                value={form.maxDiscount ?? ''}
-                onChange={(e) => {
-                  const raw = toEnglishDigits(e.target.value).trim();
-                  setForm((p) => ({ ...p, maxDiscount: raw ? Number(raw) : null }));
-                }}
+                value={form.maxDiscount ?? null}
+                onChange={(val) => setForm((p) => ({ ...p, maxDiscount: val }))}
                 placeholder="اختیاری"
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa disabled:bg-[#f6f6f7] focus:outline-none focus:border-[#0f49bd]"
               />
               {formErrors.maxDiscount && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.maxDiscount}</p>
@@ -583,23 +816,12 @@ export function CouponsPage() {
               <label htmlFor="cp-min-order" className="block text-xs font-medium text-[#111315] mb-1.5">
                 حداقل مبلغ سبد خرید برای اعمال (تومان)
               </label>
-              <input
+              <PriceInput
                 id="cp-min-order"
-                type="number"
-                min={0}
-                dir="ltr"
                 value={form.minOrderAmount}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    minOrderAmount: Math.max(0, Number(toEnglishDigits(e.target.value)) || 0),
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                onChange={(val) => setForm((p) => ({ ...p, minOrderAmount: val ?? 0 }))}
+                placeholder="۰ (بدون حداقل)"
               />
-              <p className="mt-1 text-[11px] text-[#52565e] tabular-nums-fa">
-                {form.minOrderAmount > 0 ? formatToman(form.minOrderAmount) : 'بدون حداقل سفارش'}
-              </p>
               {formErrors.minOrderAmount && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.minOrderAmount}</p>
               )}
@@ -694,7 +916,98 @@ export function CouponsPage() {
               />
             </div>
 
-            <div className="sm:col-span-2 pt-2 border-t border-black/[0.06]">
+            <div className="sm:col-span-2 p-3.5 rounded-xl border border-black/[0.08] bg-[#f6f6f7] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <UserCheck className="h-4 w-4 text-[#0f49bd]" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="text-xs font-semibold text-[#111315]">
+                    مشتریان مجاز (اختصاصی برای یک یا چند کاربر)
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#52565e] tabular-nums-fa">
+                  {(form.allowedUserIds ?? []).length > 0
+                    ? `${toPersianDigits((form.allowedUserIds ?? []).length)} کاربر انتخاب‌شده`
+                    : 'عمومی (همه مشتریان)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#52565e]">
+                در صورت انتخاب یک یا چند مشتری، فقط همان کاربران امکان استفاده از این کد تخفیف را خواهند داشت. در صورت خالی ماندن، کد برای همه کاربران آزاد است.
+              </p>
+
+              {(form.allowedUserIds ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {(form.allowedUserIds ?? []).map((uid) => {
+                    const matched = customers.find((c) => c.id === uid);
+                    return (
+                      <span
+                        key={uid}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white border border-black/[0.1] text-[11px] text-[#111315]"
+                      >
+                        <span>{matched?.fullName || matched?.email || uid}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleAllowedUser(uid)}
+                          aria-label={`حذف ${matched?.fullName || uid}`}
+                          className="text-[#52565e] hover:text-[#b42318]"
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              <input
+                type="search"
+                value={userPickerSearch}
+                onChange={(e) => setUserPickerSearch(e.target.value)}
+                placeholder="جستجوی نام، ایمیل یا موبایل مشتری..."
+                aria-label="جستجوی مشتری برای تخصیص کد تخفیف"
+                className="w-full h-8 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+              />
+
+              <div className="max-h-36 overflow-y-auto rounded-lg border border-black/[0.08] bg-white divide-y divide-black/[0.05]">
+                {customersLoading ? (
+                  <p className="p-3 text-[11px] text-[#52565e]">در حال بارگذاری فهرست مشتریان...</p>
+                ) : filteredPickerCustomers.length === 0 ? (
+                  <p className="p-3 text-[11px] text-[#52565e]">مشتری مطابقی یافت نشد.</p>
+                ) : (
+                  filteredPickerCustomers.slice(0, 40).map((cust) => {
+                    const checked = (form.allowedUserIds ?? []).includes(cust.id);
+                    return (
+                      <label
+                        key={cust.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] hover:bg-[#f7f8fa] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAllowedUser(cust.id)}
+                            className="h-3.5 w-3.5 accent-[#0f49bd]"
+                          />
+                          <span className="font-medium text-[#111315] truncate">
+                            {cust.fullName || cust.email}
+                          </span>
+                        </span>
+                        <span className="text-[#52565e] font-mono truncate max-w-[180px]" dir="ltr">
+                          {cust.phone || cust.email}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="sm:col-span-2 pt-2 border-t border-black/[0.06] space-y-2.5">
+              <SwitchToggle
+                id="cp-first-purchase"
+                checked={Boolean(form.firstPurchaseOnly)}
+                onChange={(val) => setForm((p) => ({ ...p, firstPurchaseOnly: val }))}
+                label="تخفیف اختصاصی اولین خرید (فقط برای مشتریانی که هنوز سفارش موفقی ثبت نکرده‌اند)"
+              />
               <SwitchToggle
                 id="cp-active"
                 checked={form.isActive}
@@ -747,6 +1060,195 @@ export function CouponsPage() {
             ))}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={Boolean(emailModalCoupon)}
+        onClose={() => setEmailModalCoupon(null)}
+        title={`ارسال ایمیل کد تخفیف ${emailModalCoupon?.code || ''}`}
+        subtitle="ارسال کد تخفیف به مشتریان منتخب، خریداران هدف یا مشترکین خبرنامه"
+        maxWidthClass="max-w-xl"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEmailModalCoupon(null)}
+              disabled={sendingEmail}
+            >
+              انصراف
+            </Button>
+            <Button
+              type="submit"
+              form="coupon-email-form"
+              variant="primary"
+              loading={sendingEmail}
+              icon={<Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              ارسال ایمیل کد تخفیف
+            </Button>
+          </>
+        }
+      >
+        <form id="coupon-email-form" onSubmit={handleSendCouponEmail} className="space-y-4">
+          {emailError && (
+            <div
+              role="alert"
+              className="p-3 rounded-lg bg-[#fef3f2] border border-[#fecaca] text-xs font-medium text-[#b42318]"
+            >
+              {emailError}
+            </div>
+          )}
+
+          <div>
+            <p className="text-xs font-medium text-[#111315] mb-2">گیرندگان ایمیل</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {[
+                ...(emailModalCoupon?.allowedUserIds?.length
+                  ? [
+                      {
+                        value: 'targeted' as CouponEmailRecipientMode,
+                        label: `کاربران اختصاصی این کد (${toPersianDigits(emailModalCoupon.allowedUserIds.length)} نفر)`,
+                      },
+                    ]
+                  : []),
+                {
+                  value: 'selected' as CouponEmailRecipientMode,
+                  label: 'انتخاب دستی مشتریان',
+                },
+                {
+                  value: 'all_customers' as CouponEmailRecipientMode,
+                  label: 'همه مشتریان دارای ایمیل',
+                },
+                {
+                  value: 'newsletter' as CouponEmailRecipientMode,
+                  label: 'مشترکین ایمیلی خبرنامه',
+                },
+                {
+                  value: 'custom' as CouponEmailRecipientMode,
+                  label: 'ورود دستی ایمیل‌ها',
+                },
+              ].map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs cursor-pointer transition-colors duration-150 ${
+                    emailRecipientMode === opt.value
+                      ? 'border-[#0f49bd] bg-[#eef3fc]/40 text-[#111315] font-medium'
+                      : 'border-black/[0.1] bg-white text-[#52565e]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="coupon-email-mode"
+                    checked={emailRecipientMode === opt.value}
+                    onChange={() => setEmailRecipientMode(opt.value)}
+                    className="h-3.5 w-3.5 accent-[#0f49bd]"
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {emailRecipientMode === 'selected' && (
+            <div className="p-3 rounded-xl border border-black/[0.08] bg-[#f6f6f7] space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-[#52565e]">
+                <span>انتخاب مشتریان ({toPersianDigits(emailSelectedUserIds.length)} نفر)</span>
+                {emailSelectedUserIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setEmailSelectedUserIds([])}
+                    className="text-[#0f49bd] hover:underline"
+                  >
+                    پاک کردن انتخاب‌ها
+                  </button>
+                )}
+              </div>
+              <input
+                type="search"
+                value={emailCustomerSearch}
+                onChange={(e) => setEmailCustomerSearch(e.target.value)}
+                placeholder="جستجوی نام یا ایمیل مشتری..."
+                className="w-full h-8 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+              <div className="max-h-36 overflow-y-auto rounded-lg border border-black/[0.08] bg-white divide-y divide-black/[0.05]">
+                {filteredEmailCustomers.slice(0, 50).map((cust) => {
+                  const checked = emailSelectedUserIds.includes(cust.id);
+                  return (
+                    <label
+                      key={cust.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] hover:bg-[#f7f8fa] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEmailSelectedUserIds((prev) =>
+                              prev.includes(cust.id)
+                                ? prev.filter((id) => id !== cust.id)
+                                : [...prev, cust.id]
+                            )
+                          }
+                          className="h-3.5 w-3.5 accent-[#0f49bd]"
+                        />
+                        <span className="font-medium text-[#111315] truncate">
+                          {cust.fullName || cust.email}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[#52565e]" dir="ltr">
+                        {cust.email}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {emailRecipientMode === 'custom' && (
+            <div>
+              <label htmlFor="cp-custom-emails" className="block text-xs font-medium text-[#111315] mb-1.5">
+                نشانی ایمیل‌ها (با کاما یا خط جدید جدا کنید)
+              </label>
+              <textarea
+                id="cp-custom-emails"
+                rows={3}
+                dir="ltr"
+                value={customEmailsRaw}
+                onChange={(e) => setCustomEmailsRaw(e.target.value)}
+                placeholder="ali@example.com, sara@example.com"
+                className="w-full p-2.5 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="cp-email-subject" className="block text-xs font-medium text-[#111315] mb-1.5">
+              عنوان ایمیل *
+            </label>
+            <input
+              id="cp-email-subject"
+              type="text"
+              value={emailSubject}
+              onChange={(e) => setEmailSubject(e.target.value)}
+              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="cp-email-body" className="block text-xs font-medium text-[#111315] mb-1.5">
+              متن پیام ایمیل *
+            </label>
+            <textarea
+              id="cp-email-body"
+              rows={5}
+              value={emailMessage}
+              onChange={(e) => setEmailMessage(e.target.value)}
+              className="w-full p-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] leading-6 focus:outline-none focus:border-[#0f49bd]"
+            />
+          </div>
+        </form>
       </Modal>
 
       <ConfirmDialog

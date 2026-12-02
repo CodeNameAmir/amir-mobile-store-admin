@@ -3,12 +3,13 @@ import { Download, Eye, EyeOff, Lock, Search } from 'lucide-react';
 import type {
   AdminCustomerDetail,
   AdminCustomerSummary,
+  OrderRecord,
   RbacRole,
   UserRole,
 } from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
-import { ApiError } from '../services/apiClient';
+import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useRouter } from '../router';
@@ -16,6 +17,7 @@ import {
   downloadCsvFile,
   formatPersianDateTime,
   formatToman,
+  toEnglishDigits,
   toPersianDigits,
   USER_ROLE_LABELS,
 } from '../utils/formatters';
@@ -160,7 +162,63 @@ export function CustomersPage() {
     setCustomerDetail(null);
     try {
       const res = await adminApi.getCustomer(id);
-      setCustomerDetail(res.customer);
+      let detail = res.customer;
+
+      if (
+        detail.orders.length === 0 ||
+        (detail.ordersCount > 0 && detail.orders.length < detail.ordersCount)
+      ) {
+        try {
+          const normPhoneTail = (raw?: string) => {
+            const digits = toEnglishDigits(raw || '').replace(/\D/g, '');
+            return digits.length >= 10 ? digits.slice(-10) : digits;
+          };
+          const custPhoneTail = normPhoneTail(detail.phone);
+          const searchTerm = detail.phone || detail.fullName || detail.email || '';
+          const firstBatch = await adminApi
+            .listOrders({ search: searchTerm || undefined, page: 1, pageSize: 100 })
+            .catch(() => ({ items: [] as OrderRecord[] }));
+
+          const matchesCustomer = (order: OrderRecord) => {
+            if (order.userId && order.userId === detail.id) return true;
+            const orderPhoneTail = normPhoneTail(order.customerPhone);
+            if (custPhoneTail && orderPhoneTail && orderPhoneTail === custPhoneTail) return true;
+            return false;
+          };
+
+          let matched = (firstBatch.items || []).filter(matchesCustomer);
+          if (matched.length === 0 && detail.ordersCount > 0) {
+            const broadBatch = await adminApi
+              .listOrders({ page: 1, pageSize: 100 })
+              .catch(() => ({ items: [] as OrderRecord[] }));
+            matched = (broadBatch.items || []).filter(matchesCustomer);
+          }
+
+          if (matched.length > 0) {
+            const byCode = new Map<string, OrderRecord>();
+            for (const o of detail.orders) byCode.set(o.orderCode, o);
+            for (const o of matched) {
+              if (!byCode.has(o.orderCode)) byCode.set(o.orderCode, o);
+            }
+            const merged = Array.from(byCode.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+            detail = {
+              ...detail,
+              orders: merged,
+              ordersCount: Math.max(detail.ordersCount, merged.length),
+              totalSpent:
+                detail.totalSpent > 0
+                  ? detail.totalSpent
+                  : merged.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
+            };
+          }
+        } catch {
+          // Keep original customer detail when fallback order lookup fails
+        }
+      }
+
+      setCustomerDetail(detail);
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -233,8 +291,9 @@ export function CustomersPage() {
       pushToast({
         tone: 'error',
         title: 'خطا در تغییر وضعیت حساب',
-        description:
-          err instanceof ApiError
+        description: isEndpointUnsupportedError(err)
+          ? 'مسیر PATCH /api/admin/customers/:id/status هنوز در سرور بک‌اند ثبت نشده است. لطفاً روت‌های مدیریت ادمین را در سرور به‌روزرسانی کنید.'
+          : err instanceof ApiError
             ? err.message
             : 'در صورت عدم پشتیبانی مسیر /status در Backend، این قابلیت پس از به‌روزرسانی سرور فعال می‌شود.',
       });

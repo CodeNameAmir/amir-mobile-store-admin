@@ -8,6 +8,7 @@ import { useToast } from '../context/ToastContext';
 import {
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   RETURN_STATUS_LABELS,
   toEnglishDigits,
   toPersianDigits,
@@ -16,6 +17,7 @@ import { maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { PriceInput } from '../components/ui/PriceInput';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { SwitchToggle } from '../components/ui/SwitchToggle';
 import { Pagination } from '../components/ui/Pagination';
@@ -269,7 +271,16 @@ export function ReturnsPage() {
                         </p>
                       </td>
                       <td className="py-3 px-3 font-medium text-[#111315] tabular-nums-fa whitespace-nowrap">
-                        {row.refundAmount > 0 ? formatToman(row.refundAmount) : 'تعیین‌نشده'}
+                        {row.refundAmount > 0 ? (
+                          <div>
+                            <p>{formatToman(row.refundAmount)}</p>
+                            <p className="text-[10px] font-normal text-[#7c818c]">
+                              {formatTomanWords(row.refundAmount)}
+                            </p>
+                          </div>
+                        ) : (
+                          'تعیین‌نشده'
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <StatusTag tone={row.restoreStock ? 'info' : 'neutral'}>
@@ -387,14 +398,10 @@ export function ReturnsPage() {
               <label htmlFor="ret-refund" className="block text-xs font-medium text-[#111315] mb-1.5">
                 مبلغ قابل استرداد (تومان)
               </label>
-              <input
+              <PriceInput
                 id="ret-refund"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={refundAmount}
-                onChange={(e) => setRefundAmount(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                value={Number(toEnglishDigits(refundAmount)) || 0}
+                onChange={(val) => setRefundAmount(String(val ?? 0))}
               />
             </div>
           </div>

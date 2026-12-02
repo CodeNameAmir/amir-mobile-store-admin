@@ -2,6 +2,7 @@ import {
   Award,
   BarChart3,
   Barcode,
+  BellRing,
   Boxes,
   ClipboardList,
   CreditCard,
@@ -52,6 +53,7 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/payments', label: 'پرداخت‌ها و استرداد', icon: CreditCard, permissions: ['payments.read'] },
       { to: '/returns', label: 'مرجوعی کالا (RMA)', icon: RotateCcw, permissions: ['orders.read', 'payments.read'] },
       { to: '/coupons', label: 'کدهای تخفیف', icon: TicketPercent, permissions: ['coupons.manage'] },
+      { to: '/back-in-stock', label: 'اطلاع‌رسانی موجودی', icon: BellRing, permissions: ['products.read', 'inventory.read'] },
     ],
   },
   {

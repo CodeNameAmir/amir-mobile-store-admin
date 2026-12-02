@@ -5,6 +5,9 @@ import type {
   AttributeDataType,
   AuditLogEntry,
   AuthUser,
+  BackInStockChannel,
+  BackInStockStatus,
+  BackInStockSubscription,
   BrandId,
   BrandItem,
   CategoryItem,
@@ -15,6 +18,7 @@ import type {
   CouponDiscountType,
   CouponItem,
   CouponRedemption,
+  CouponTargetedUser,
   CustomSpecItem,
   DashboardData,
   DashboardMetrics,
@@ -914,6 +918,36 @@ export function normalizeAuditLogEntry(raw: unknown, idx = 0): AuditLogEntry {
   };
 }
 
+function normalizeIdStringArray(raw: unknown): string[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        list = JSON.parse(trimmed);
+      } catch {
+        list = trimmed.split(',').map((s) => s.trim());
+      }
+    } else if (trimmed) {
+      list = trimmed.split(',').map((s) => s.trim());
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const result: string[] = [];
+  for (const item of list) {
+    const id =
+      typeof item === 'string' || typeof item === 'number'
+        ? String(item).trim()
+        : isRecord(item)
+          ? toStringSafe(item.id ?? item.userId ?? item.user_id, '').trim()
+          : '';
+    if (id && !result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
 export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
   const row = isRecord(raw) ? raw : {};
   const dtRaw = toStringSafe(row.discountType ?? row.discount_type, 'percent');
@@ -921,6 +955,30 @@ export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
   const usedCountRaw = toOptionalFiniteNumber(row.usedCount ?? row.used_count);
   const usageLimitRaw = toOptionalFiniteNumber(row.usageLimit ?? row.usage_limit);
   const perUserLimitRaw = toOptionalFiniteNumber(row.perUserLimit ?? row.per_user_limit);
+
+  const rawAllowedUsers = row.allowedUsers ?? row.allowed_users;
+  const allowedUsers: CouponTargetedUser[] = Array.isArray(rawAllowedUsers)
+    ? rawAllowedUsers
+        .map((u): CouponTargetedUser | null => {
+          if (!isRecord(u)) return null;
+          const id = toStringSafe(u.id ?? u.userId ?? u.user_id, '').trim();
+          const email = toStringSafe(u.email, '').trim();
+          if (!id && !email) return null;
+          return {
+            id: id || email,
+            fullName: toOptionalString(u.fullName ?? u.full_name) ?? undefined,
+            email,
+            phone: toOptionalString(u.phone) ?? undefined,
+          };
+        })
+        .filter((u): u is CouponTargetedUser => u !== null)
+    : [];
+
+  const parsedIds = normalizeIdStringArray(row.allowedUserIds ?? row.allowed_user_ids);
+  const allowedUserIds =
+    parsedIds.length > 0
+      ? parsedIds
+      : allowedUsers.map((u) => u.id).filter(Boolean);
 
   return {
     code: toStringSafe(row.code ?? row.id, `COUPON-${idx + 1}`),
@@ -935,6 +993,9 @@ export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
     usageLimit: usageLimitRaw !== null ? Math.max(0, Math.floor(usageLimitRaw)) : null,
     usedCount: usedCountRaw !== null ? Math.max(0, Math.floor(usedCountRaw)) : 0,
     perUserLimit: perUserLimitRaw !== null ? Math.max(0, Math.floor(perUserLimitRaw)) : null,
+    firstPurchaseOnly: toBooleanSafe(row.firstPurchaseOnly ?? row.first_purchase_only, false),
+    ...(allowedUserIds.length > 0 ? { allowedUserIds } : {}),
+    ...(allowedUsers.length > 0 ? { allowedUsers } : {}),
     createdAt: toOptionalString(row.createdAt ?? row.created_at) ?? undefined,
   };
 }
@@ -949,6 +1010,87 @@ export function normalizeCouponRedemption(raw: unknown, idx = 0): CouponRedempti
     customerName: toOptionalString(row.customerName ?? row.customer_name),
     discountAmount: Math.max(0, toFiniteNumber(row.discountAmount ?? row.discount_amount, 0)),
     redeemedAt: toStringSafe(row.redeemedAt ?? row.redeemed_at ?? row.createdAt ?? row.created_at, ''),
+  };
+}
+
+export function normalizeBackInStockSubscription(
+  raw: unknown,
+  idx = 0
+): BackInStockSubscription {
+  const row = isRecord(raw) ? raw : {};
+  const nestedProduct = isRecord(row.products)
+    ? row.products
+    : isRecord(row.product)
+      ? row.product
+      : null;
+  const nestedUser = isRecord(row.app_users)
+    ? row.app_users
+    : isRecord(row.user)
+      ? row.user
+      : null;
+
+  const chRaw = toStringSafe(row.channel, 'email').toLowerCase();
+  const channel: BackInStockChannel =
+    chRaw === 'sms' || chRaw === 'both' ? chRaw : 'email';
+
+  const stRaw = toStringSafe(row.status, 'pending').toLowerCase();
+  const status: BackInStockStatus =
+    stRaw === 'notified' || stRaw === 'sent'
+      ? 'notified'
+      : stRaw === 'cancelled' || stRaw === 'canceled'
+        ? 'cancelled'
+        : 'pending';
+
+  const stockCountOpt = toOptionalFiniteNumber(
+    row.productStockCount ??
+      row.product_stock_count ??
+      nestedProduct?.stockCount ??
+      nestedProduct?.stock_count
+  );
+  const productInStockRaw =
+    row.productInStock ??
+    row.product_in_stock ??
+    nestedProduct?.inStock ??
+    nestedProduct?.in_stock;
+
+  return {
+    id: toStringSafe(row.id, `bis-${idx + 1}`),
+    productId: toStringSafe(row.productId ?? row.product_id ?? nestedProduct?.id, ''),
+    productNameFa: toOptionalString(
+      row.productNameFa ??
+        row.product_name_fa ??
+        nestedProduct?.nameFa ??
+        nestedProduct?.name_fa
+    ),
+    productImage: toOptionalString(
+      row.productImage ??
+        row.product_image ??
+        nestedProduct?.image ??
+        nestedProduct?.image_url
+    ),
+    ...(productInStockRaw !== undefined
+      ? { productInStock: toBooleanSafe(productInStockRaw, false) }
+      : stockCountOpt !== null
+        ? { productInStock: stockCountOpt > 0 }
+        : {}),
+    ...(stockCountOpt !== null
+      ? { productStockCount: Math.max(0, Math.floor(stockCountOpt)) }
+      : {}),
+    variantId: toOptionalString(row.variantId ?? row.variant_id),
+    variantLabel: toOptionalString(row.variantLabel ?? row.variant_label),
+    userId: toOptionalString(row.userId ?? row.user_id ?? nestedUser?.id),
+    customerName: toOptionalString(
+      row.customerName ??
+        row.customer_name ??
+        nestedUser?.fullName ??
+        nestedUser?.full_name
+    ),
+    email: toOptionalString(row.email ?? nestedUser?.email),
+    phone: toOptionalString(row.phone ?? nestedUser?.phone),
+    channel,
+    status,
+    notifiedAt: toOptionalString(row.notifiedAt ?? row.notified_at),
+    createdAt: toStringSafe(row.createdAt ?? row.created_at, ''),
   };
 }
 
@@ -1369,11 +1511,22 @@ function normalizeRevenueSeries(raw: unknown): RevenueSeriesPoint[] {
     .map((point) => {
       if (!isRecord(point)) return null;
       return {
-        label: toStringSafe(point.label ?? point.date ?? point.day, '—'),
-        revenue: toFiniteNumber(point.revenue ?? point.total ?? point.amount, 0),
+        label: toStringSafe(point.label ?? point.date ?? point.day ?? point.period, '—'),
+        revenue: toFiniteNumber(
+          point.revenue ??
+            point.total ??
+            point.amount ??
+            point.sales ??
+            point.totalRevenue ??
+            point.total_revenue ??
+            point.value,
+          0
+        ),
         ordersCount: Math.max(
           0,
-          Math.floor(toFiniteNumber(point.ordersCount ?? point.orders_count ?? point.count, 0))
+          Math.floor(
+            toFiniteNumber(point.ordersCount ?? point.orders_count ?? point.count ?? point.orders, 0)
+          )
         ),
       };
     })
@@ -1385,18 +1538,22 @@ function normalizeStatusBreakdown(raw: unknown): OrderStatusBreakdown[] {
     return raw
       .map((item) => {
         if (!isRecord(item)) return null;
+        const st = toStringSafe(item.status, '').trim().toLowerCase();
+        if (!st) return null;
         return {
-          status: toStringSafe(item.status, 'preparing') as OrderStatus,
+          status: st as OrderStatus,
           count: Math.max(0, Math.floor(toFiniteNumber(item.count, 0))),
         };
       })
       .filter((item): item is OrderStatusBreakdown => item !== null);
   }
   if (isRecord(raw)) {
-    return Object.entries(raw).map(([status, count]) => ({
-      status: status as OrderStatus,
-      count: Math.max(0, Math.floor(toFiniteNumber(count, 0))),
-    }));
+    return Object.entries(raw)
+      .filter(([status]) => status.trim().length > 0)
+      .map(([status, count]) => ({
+        status: status.trim().toLowerCase() as OrderStatus,
+        count: Math.max(0, Math.floor(toFiniteNumber(count, 0))),
+      }));
   }
   return [];
 }

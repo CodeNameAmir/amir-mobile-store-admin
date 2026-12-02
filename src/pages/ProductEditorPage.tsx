@@ -41,6 +41,7 @@ import {
   computeDiscountPercent,
   DEVICE_CONDITION_LABELS,
   formatToman,
+  formatTomanWords,
   slugifyProductId,
   toEnglishDigits,
   toPersianDigits,
@@ -48,6 +49,7 @@ import {
 } from '../utils/formatters';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { PriceInput } from '../components/ui/PriceInput';
 import { ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
 import { ProductVariantsSection } from '../components/products/ProductVariantsSection';
 import { ProductAttributesSection } from '../components/products/ProductAttributesSection';
@@ -1152,21 +1154,12 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                 <label htmlFor="pe-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                   قیمت فروش فعلی (تومان) *
                 </label>
-                <input
+                <PriceInput
                   id="pe-price"
-                  type="number"
-                  min={0}
-                  dir="ltr"
-                  value={form.price || ''}
-                  onChange={(e) => {
-                    const nextPrice = Number(toEnglishDigits(e.target.value)) || 0;
-                    handlePriceChange(nextPrice, form.originalPrice);
-                  }}
-                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs font-semibold text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                  value={form.price}
+                  onChange={(nextPrice) => handlePriceChange(nextPrice ?? 0, form.originalPrice)}
+                  placeholder="مثلاً ۶۵٬۰۰۰٬۰۰۰"
                 />
-                <p className="mt-1 text-[11px] font-medium text-[#0f49bd] tabular-nums-fa">
-                  {form.price > 0 ? formatToman(form.price) : 'وارد نشده'}
-                </p>
                 {errors.price && <p className="mt-1 text-xs text-[#b42318]">{errors.price}</p>}
               </div>
 
@@ -1174,25 +1167,18 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                 <label htmlFor="pe-orig-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                   قیمت قبل از تخفیف (تومان)
                 </label>
-                <input
+                <PriceInput
                   id="pe-orig-price"
-                  type="number"
-                  min={0}
-                  dir="ltr"
-                  value={form.originalPrice ?? ''}
-                  onChange={(e) => {
-                    const raw = toEnglishDigits(e.target.value).trim();
-                    const nextOrig = raw ? Number(raw) : null;
-                    handlePriceChange(form.price, nextOrig);
-                  }}
+                  nullable
+                  value={form.originalPrice}
+                  onChange={(nextOrig) => handlePriceChange(form.price, nextOrig)}
                   placeholder="اختیاری"
-                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] tabular-nums-fa placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+                  hint={
+                    form.discountPercent > 0
+                      ? `تخفیف خودکار: ${toPersianDigits(form.discountPercent)}٪`
+                      : 'بدون خط‌خوردگی قیمت'
+                  }
                 />
-                <p className="mt-1 text-[11px] text-[#52565e] tabular-nums-fa">
-                  {form.discountPercent > 0
-                    ? `تخفیف خودکار: ${toPersianDigits(form.discountPercent)}٪`
-                    : 'بدون خط‌خوردگی قیمت'}
-                </p>
                 {errors.originalPrice && (
                   <p className="mt-1 text-xs text-[#b42318]">{errors.originalPrice}</p>
                 )}
@@ -1408,19 +1394,28 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                           />
                         </div>
                         <div className="col-span-12 sm:col-span-3">
-                          <input
-                            type="number"
-                            dir="ltr"
+                          <PriceInput
+                            size="sm"
+                            allowNegative
+                            ariaLabel="اختلاف قیمت (تومان)"
                             placeholder="اختلاف قیمت (تومان)"
                             value={opt.priceDelta}
-                            onChange={(e) =>
-                              updateStorageOption(idx, { priceDelta: Number(e.target.value) || 0 })
+                            onChange={(val) =>
+                              updateStorageOption(idx, { priceDelta: val ?? 0 })
                             }
-                            className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] tabular-nums-fa placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
                           />
                         </div>
                         <div className="col-span-10 sm:col-span-2 text-left text-[11px] font-medium text-[#0f49bd] tabular-nums-fa whitespace-nowrap">
-                          {form.price > 0 ? formatToman(variantFinalPrice, false) : '—'}
+                          {form.price > 0 ? (
+                            <div>
+                              <p>{formatToman(variantFinalPrice, false)}</p>
+                              <p className="text-[10px] text-[#52565e] font-normal">
+                                {formatTomanWords(variantFinalPrice)}
+                              </p>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </div>
                         <div className="col-span-2 sm:col-span-1 flex justify-end">
                           {safeStorageOptions.length > 1 && (

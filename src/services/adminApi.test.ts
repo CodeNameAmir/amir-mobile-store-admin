@@ -896,4 +896,143 @@ test('adminApi cancelOrder fallback, createOrder, listQuestions fallback, and br
   }
 });
 
+test('Phase 5 adminApi handles RBAC/status fallbacks, Q&A 500 fallback, bulk price fallback, coupon email, and back-in-stock endpoints', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ pathname: string; method: string; body?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ pathname, method, body });
+
+    // Customer RBAC role assignment fallback from PUT /roles to PATCH /roles
+    if (pathname === '/api/admin/customers/u-9/roles' && method === 'PUT') {
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (pathname === '/api/admin/customers/u-9/roles' && method === 'PATCH') {
+      return new Response(
+        JSON.stringify({ roles: [{ id: 'r-sales', name: 'sales_manager', title_fa: 'مدیر فروش' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Q&A 500 on /questions falls back to /product-questions
+    if (pathname === '/api/admin/questions' && method === 'GET') {
+      return new Response(JSON.stringify({ error: 'خطای داخلی سرور رخ داد.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (pathname === '/api/admin/product-questions' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          items: [{ id: 'qa-1', product_id: 'p1', author_name: 'مریم', question: 'موجوده؟', is_published: false }],
+          total: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Bulk product endpoint missing -> sequential getProduct + updateProduct fallback
+    if (pathname === '/api/admin/products/bulk' && method === 'POST') {
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (pathname === '/api/admin/products/p1' && method === 'GET') {
+      return new Response(
+        JSON.stringify({ product: { id: 'p1', nameFa: 'گوشی تست', price: 10_000_000, originalPrice: 12_000_000 } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/products/p1' && method === 'PATCH') {
+      const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ product: { id: 'p1', nameFa: 'گوشی تست', price: parsed.price } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Send coupon email
+    if (pathname === '/api/admin/coupons/VIP15/send-email' && method === 'POST') {
+      return new Response(
+        JSON.stringify({ sentCount: 2, failedCount: 0, provider: 'resend' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Back-in-stock list, notify, and delete
+    if (pathname === '/api/admin/back-in-stock' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          subscriptions: [
+            { id: 'bis-1', product_id: 'p1', email: 'user@example.com', status: 'pending', channel: 'email' },
+          ],
+          total: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/back-in-stock/notify' && method === 'POST') {
+      return new Response(
+        JSON.stringify({ notifiedCount: 1, failedCount: 0 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/back-in-stock/bis-1' && method === 'DELETE') {
+      return new Response(JSON.stringify({ deleted: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const rbacRes = await adminApi.assignCustomerRoles('u-9', ['r-sales']);
+    assert.equal(rbacRes.roles?.[0].name, 'sales_manager');
+
+    const qaRes = await adminApi.listQuestions();
+    assert.equal(qaRes.items[0].id, 'qa-1');
+
+    const bulkRes = await adminApi.bulkUpdateProducts({
+      productIds: ['p1'],
+      action: 'adjust_price_fixed',
+      amountDeltaToman: 500_000,
+    });
+    assert.equal(bulkRes.updatedCount, 1);
+    const bulkPatchCall = calls.find((c) => c.pathname === '/api/admin/products/p1' && c.method === 'PATCH');
+    assert.ok(bulkPatchCall);
+    assert.equal(JSON.parse(bulkPatchCall.body || '{}').price, 10_500_000);
+
+    const emailRes = await adminApi.sendCouponEmail('VIP15', {
+      recipientMode: 'targeted',
+      subject: 'هدیه ویژه شما',
+      message: 'کد تخفیف ۱۵ درصدی',
+    });
+    assert.equal(emailRes.sentCount, 2);
+
+    const bisList = await adminApi.listBackInStockSubscriptions();
+    assert.equal(bisList.items[0].id, 'bis-1');
+
+    const notifyRes = await adminApi.notifyBackInStock({ subscriptionIds: ['bis-1'] });
+    assert.equal(notifyRes.notifiedCount, 1);
+
+    const delRes = await adminApi.deleteBackInStockSubscription('bis-1');
+    assert.equal(delRes.deleted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+
 

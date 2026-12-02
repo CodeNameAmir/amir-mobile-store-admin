@@ -8,6 +8,7 @@ import {
   isRevenueEligibleOrder,
   mergeServerAndOrderPeriodicMetrics,
   resolveDashboardSeries,
+  resolveStatusBreakdown,
 } from './salesAnalytics';
 
 function makeOrder(overrides: Partial<OrderRecord> = {}): OrderRecord {
@@ -179,4 +180,55 @@ test('resolveDashboardSeries falls back to order-computed series when backend ig
   );
   assert.equal(merged.todayRevenue, 5_000_000);
   assert.equal(merged.monthlyRevenue, 5_000_000);
+
+  const zeroServerDaily: RevenueSeriesPoint[] = [
+    { label: '۹ آذر', revenue: 0, ordersCount: 0 },
+    { label: '۱۰ آذر', revenue: 0, ordersCount: 0 },
+  ];
+  const dailyFallback = resolveDashboardSeries({
+    serverSeries: zeroServerDaily,
+    orders,
+    granularity: 'daily',
+    now,
+  });
+  assert.equal(dailyFallback.length, 14);
+  assert.equal(dailyFallback[13].revenue, 5_000_000);
+  assert.equal(dailyFallback[13].ordersCount, 1);
+
+  const emptyOrdersKeepServer = resolveDashboardSeries({
+    serverSeries: zeroServerDaily,
+    orders: [],
+    granularity: 'daily',
+    now,
+  });
+  assert.equal(emptyOrdersKeepServer.length, 2);
+});
+
+test('resolveStatusBreakdown falls back to computing status counts from orders when server breakdown is empty or zeroed', () => {
+  const orders: OrderRecord[] = [
+    makeOrder({ orderCode: 'O1', status: 'paid' }),
+    makeOrder({ orderCode: 'O2', status: 'paid' }),
+    makeOrder({ orderCode: 'O3', status: 'delivered' }),
+    makeOrder({ orderCode: 'O4', status: 'cancelled' }),
+  ];
+
+  assert.deepEqual(resolveStatusBreakdown([], orders), [
+    { status: 'paid', count: 2 },
+    { status: 'delivered', count: 1 },
+    { status: 'cancelled', count: 1 },
+  ]);
+
+  assert.deepEqual(
+    resolveStatusBreakdown([{ status: 'paid', count: 0 }], orders),
+    [
+      { status: 'paid', count: 2 },
+      { status: 'delivered', count: 1 },
+      { status: 'cancelled', count: 1 },
+    ]
+  );
+
+  assert.deepEqual(
+    resolveStatusBreakdown([{ status: 'shipped', count: 5 }], orders),
+    [{ status: 'shipped', count: 5 }]
+  );
 });

@@ -1,9 +1,11 @@
-import { Edit3, Star, Zap } from 'lucide-react';
+import { BellRing, Edit3, Star, Zap } from 'lucide-react';
 import type { Product } from '../../types/admin';
+import { useRouter } from '../../router';
 import {
   CATEGORY_LABELS,
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   toPersianDigits,
 } from '../../utils/formatters';
 import { Drawer } from '../ui/Drawer';
@@ -26,6 +28,7 @@ export function ProductDetailDrawer({
   onQuickEdit,
   onEdit,
 }: ProductDetailDrawerProps) {
+  const { navigate } = useRouter();
   const safeSpecs = product?.specs ?? {
     display: '',
     displayDetails: '',
@@ -59,6 +62,16 @@ export function ProductDetailDrawer({
           <>
             <Button variant="outline" onClick={onClose}>
               بستن
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                onClose();
+                navigate(`/back-in-stock?productId=${encodeURIComponent(product.id)}`);
+              }}
+              icon={<BellRing className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              منتظران موجودی
             </Button>
             {onQuickEdit && (
               <Button
@@ -143,12 +156,20 @@ export function ProductDetailDrawer({
               <p className="mt-1 text-base font-semibold text-[#0f49bd] tabular-nums-fa">
                 {formatToman(product.price)}
               </p>
+              <p className="mt-0.5 text-[11px] text-[#52565e]">
+                {formatTomanWords(product.price)}
+              </p>
             </div>
             <div>
               <p className="text-xs text-[#52565e]">قیمت قبل از تخفیف</p>
               <p className="mt-1 text-sm font-medium text-[#111315] tabular-nums-fa">
                 {product.originalPrice ? formatToman(product.originalPrice) : '—'}
               </p>
+              {product.originalPrice ? (
+                <p className="mt-0.5 text-[11px] text-[#52565e]">
+                  {formatTomanWords(product.originalPrice)}
+                </p>
+              ) : null}
             </div>
             <div>
               <p className="text-xs text-[#52565e]">گارانتی</p>

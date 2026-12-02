@@ -18,6 +18,7 @@ import {
   downloadCsvFile,
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   ORDER_STATUS_LABELS,
   toPersianDigits,
 } from '../../utils/formatters';
@@ -233,6 +234,9 @@ export function OrderDetailDrawer({
                   <p className="text-[11px] text-[#52565e]">مبلغ قابل پرداخت</p>
                   <p className="mt-0.5 text-base font-semibold text-[#0f49bd] tabular-nums-fa">
                     {formatToman(order.totalAmount)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#52565e]">
+                    {formatTomanWords(order.totalAmount)}
                   </p>
                 </div>
               )}

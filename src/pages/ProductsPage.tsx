@@ -39,12 +39,14 @@ import {
   CATEGORY_LABELS,
   downloadCsvFile,
   formatToman,
+  formatTomanWords,
   toEnglishDigits,
   toPersianDigits,
 } from '../utils/formatters';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { PriceInput } from '../components/ui/PriceInput';
 import { Pagination } from '../components/ui/Pagination';
 import { StockStatusTag, StatusTag } from '../components/ui/StatusBadge';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -177,15 +179,28 @@ export function ProductsPage() {
   };
 
   const handleQuickSaveProduct = async (id: string, patch: Partial<ProductInput>) => {
+    const prev = items.find((p) => p.id === id);
     try {
       const res = await adminApi.updateProduct(id, patch);
       setCachedValue(`product:${res.product.id}`, res.product);
-      setItems((prev) => prev.map((p) => (p.id === id ? res.product : p)));
+      setItems((prevItems) => prevItems.map((p) => (p.id === id ? res.product : p)));
       pushToast({
         tone: 'success',
         title: 'ویرایش سریع ذخیره شد',
         description: res.product.nameFa,
       });
+      if (
+        prev &&
+        (!prev.inStock || prev.stockCount <= 0) &&
+        res.product.inStock &&
+        res.product.stockCount > 0
+      ) {
+        pushToast({
+          tone: 'info',
+          title: 'محصول مجدداً موجود شد',
+          description: 'می‌توانید از بخش «اطلاع‌رسانی موجودی» مشتریان منتظر این کالا را مطلع کنید.',
+        });
+      }
       void loadProducts(true);
     } catch (err) {
       pushToast({
@@ -611,6 +626,9 @@ export function ProductsPage() {
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap tabular-nums-fa">
                         <p className="font-semibold text-[#111315]">{formatToman(product.price)}</p>
+                        <p className="text-[10px] text-[#7c818c]">
+                          {formatTomanWords(product.price)}
+                        </p>
                         {product.originalPrice && product.originalPrice > product.price && (
                           <p className="text-[11px] text-[#7c818c] line-through">
                             {formatToman(product.originalPrice, false)}
@@ -733,6 +751,7 @@ export function ProductsPage() {
               type="button"
               variant="primary"
               loading={bulkBusy}
+              disabled={bulkBusy || bulkPriceValue === 0}
               onClick={() =>
                 void executeBulkAction(
                   bulkPriceMode === 'percent'
@@ -763,7 +782,11 @@ export function ProductsPage() {
             <select
               id="bulk-price-mode"
               value={bulkPriceMode}
-              onChange={(e) => setBulkPriceMode(e.target.value as 'percent' | 'fixed')}
+              onChange={(e) => {
+                const nextMode = e.target.value as 'percent' | 'fixed';
+                setBulkPriceMode(nextMode);
+                setBulkPriceValue(nextMode === 'percent' ? 5 : 500_000);
+              }}
               className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             >
               <option value="percent">درصدی (مثبت برای افزایش، منفی برای کاهش)</option>
@@ -775,14 +798,25 @@ export function ProductsPage() {
             <label htmlFor="bulk-price-val" className="block text-xs font-medium text-[#111315] mb-1.5">
               {bulkPriceMode === 'percent' ? 'درصد تغییر (مثال: 5 یا -10)' : 'مبلغ تغییر (تومان)'}
             </label>
-            <input
-              id="bulk-price-val"
-              type="number"
-              dir="ltr"
-              value={bulkPriceValue}
-              onChange={(e) => setBulkPriceValue(Number(toEnglishDigits(e.target.value)) || 0)}
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-            />
+            {bulkPriceMode === 'percent' ? (
+              <input
+                id="bulk-price-val"
+                type="number"
+                dir="ltr"
+                value={bulkPriceValue}
+                onChange={(e) => setBulkPriceValue(Number(toEnglishDigits(e.target.value)) || 0)}
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+            ) : (
+              <PriceInput
+                id="bulk-price-val"
+                allowNegative
+                value={bulkPriceValue}
+                onChange={(val) => setBulkPriceValue(val ?? 0)}
+                placeholder="مثلاً ۵۰۰٬۰۰۰ یا -۵۰۰٬۰۰۰"
+                hint="برای کاهش قیمت، علامت منفی (-) را پیش از عدد وارد کنید."
+              />
+            )}
           </div>
         </div>
       </Modal>

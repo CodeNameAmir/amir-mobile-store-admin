@@ -2,10 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
   Eye,
   EyeOff,
   Heart,
   Lock,
+  Package,
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
@@ -13,10 +17,13 @@ import type { AdminCustomerDetail, RbacRole, UserRole } from '../../types/admin'
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
+import { useRouter } from '../../router';
 import {
+  DELIVERY_SLOT_LABELS,
   formatPersianDate,
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   toPersianDigits,
 } from '../../utils/formatters';
 import { classifyCustomerSegment } from '../../utils/crmAndSla';
@@ -29,7 +36,7 @@ import {
 } from '../../utils/masking';
 import { Drawer } from '../ui/Drawer';
 import { Button } from '../ui/Button';
-import { OrderStatusBadge, RoleTag, StatusTag } from '../ui/StatusBadge';
+import { OrderPaymentBadge, OrderStatusBadge, RoleTag, StatusTag } from '../ui/StatusBadge';
 import { LoadingSkeleton } from '../ui/StateViews';
 
 interface CustomerDetailDrawerProps {
@@ -64,7 +71,9 @@ export function CustomerDetailDrawer({
   onNoteSaved,
 }: CustomerDetailDrawerProps) {
   const { pushToast } = useToast();
+  const { navigate } = useRouter();
   const [revealPii, setRevealPii] = useState(false);
+  const [expandedOrderCode, setExpandedOrderCode] = useState<string | null>(null);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [savingRoles, setSavingRoles] = useState(false);
   const [crmNote, setCrmNote] = useState('');
@@ -77,6 +86,11 @@ export function CustomerDetailDrawer({
 
   useEffect(() => {
     setRevealPii(false);
+    setExpandedOrderCode(
+      Array.isArray(customer?.orders) && customer.orders.length === 1
+        ? customer.orders[0].orderCode
+        : null
+    );
     setCrmNote(customer?.internalNote || '');
     if (!customer || availableRoles.length === 0) {
       setSelectedRoleIds([]);
@@ -121,8 +135,9 @@ export function CustomerDetailDrawer({
       pushToast({
         tone: 'error',
         title: 'خطا در ذخیره نقش‌های دسترسی',
-        description:
-          err instanceof ApiError
+        description: isEndpointUnsupportedError(err)
+          ? 'مسیر PUT /api/admin/customers/:id/roles هنوز در سرور بک‌اند فعال نشده است. لطفاً روت‌های مدیریت ادمین را در سرور به‌روزرسانی کنید.'
+          : err instanceof ApiError
             ? err.message
             : 'در صورت عدم پشتیبانی مسیر /roles در Backend، نیاز به به‌روزرسانی سرور است.',
       });
@@ -263,6 +278,9 @@ export function CustomerDetailDrawer({
               <p className="text-[#52565e]">مجموع خرید ثبت‌شده</p>
               <p className="mt-1 text-base font-semibold text-[#0f49bd]">
                 {formatToman(customer.totalSpent)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#52565e]">
+                {formatTomanWords(customer.totalSpent)}
               </p>
             </div>
           </div>
@@ -514,33 +532,154 @@ export function CustomerDetailDrawer({
 
           <div className="space-y-2">
             <h3 className="font-semibold text-[#111315]">
-              سفارش‌های این کاربر ({toPersianDigits(safeOrders.length)})
+              سفارش‌های این کاربر ({toPersianDigits(Math.max(safeOrders.length, customer.ordersCount))})
             </h3>
             {safeOrders.length === 0 ? (
-              <p className="text-[#52565e] p-3 rounded-lg bg-[#f6f6f7]">
-                سفارشی با شناسه این حساب ثبت نشده است.
+              <p className="text-[#52565e] p-3 rounded-lg bg-[#f6f6f7] leading-5">
+                {customer.ordersCount > 0
+                  ? `برای این کاربر ${toPersianDigits(customer.ordersCount)} سفارش ثبت شده اما فهرست جزئیات سفارش از سرور برگردانده نشد.`
+                  : 'سفارشی با شناسه این حساب ثبت نشده است.'}
               </p>
             ) : (
-              <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.08]">
-                {safeOrders.map((order, idx) => (
-                  <div
-                    key={order.orderCode || `order-${idx}`}
-                    className="p-3 flex items-center justify-between gap-3"
-                  >
-                    <div>
-                      <p className="font-mono font-medium text-[#0f49bd] tabular-nums-fa" dir="ltr">
-                        #{order.orderCode}
-                      </p>
-                      <p className="text-[11px] text-[#52565e] mt-0.5">{order.createdAt}</p>
+              <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.08] overflow-hidden">
+                {safeOrders.map((order, idx) => {
+                  const isExpanded = expandedOrderCode === order.orderCode;
+                  const orderItems = Array.isArray(order.items) ? order.items : [];
+                  return (
+                    <div key={order.orderCode || `order-${idx}`} className="bg-white">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedOrderCode((prev) =>
+                            prev === order.orderCode ? null : order.orderCode
+                          )
+                        }
+                        className="w-full p-3 flex items-center justify-between gap-3 text-right hover:bg-[#f7f8fa] transition-colors duration-150"
+                        aria-expanded={isExpanded}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="font-mono font-semibold text-[#0f49bd] tabular-nums-fa"
+                              dir="ltr"
+                            >
+                              #{order.orderCode}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] text-[#52565e] tabular-nums-fa">
+                              <Package className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                              {toPersianDigits(orderItems.length)} قلم
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#52565e] mt-0.5 tabular-nums-fa">
+                            {order.createdAt ? formatPersianDateTime(order.createdAt) : '—'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="text-left tabular-nums-fa">
+                            <p className="font-semibold text-[#111315]">
+                              {formatToman(order.totalAmount)}
+                            </p>
+                            <p className="text-[10px] text-[#52565e]">
+                              {formatTomanWords(order.totalAmount)}
+                            </p>
+                          </div>
+                          <OrderStatusBadge status={order.status} />
+                          {isExpanded ? (
+                            <ChevronUp
+                              className="h-4 w-4 text-[#52565e] shrink-0"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ChevronDown
+                              className="h-4 w-4 text-[#52565e] shrink-0"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="px-3 pb-3 pt-2 bg-[#f6f6f7]/70 border-t border-black/[0.06] space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <OrderPaymentBadge order={order} />
+                              <span className="text-[#52565e]">
+                                ارسال: {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot || '—'}
+                              </span>
+                              {order.trackingCode && (
+                                <span className="font-mono text-[#0f49bd]" dir="ltr">
+                                  رهگیری: {order.trackingCode}
+                                </span>
+                              )}
+                              {order.shaparakRef && (
+                                <span className="font-mono text-[#52565e]" dir="ltr">
+                                  شاپرک: {order.shaparakRef}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                navigate(`/orders?orderCode=${encodeURIComponent(order.orderCode)}`);
+                              }}
+                              className="inline-flex items-center gap-1 font-medium text-[#0f49bd] hover:underline"
+                            >
+                              <span>مدیریت کامل سفارش</span>
+                              <ExternalLink className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          {(order.city || order.shippingAddress) && (
+                            <p className="text-[11px] text-[#52565e] leading-5">
+                              نشانی ارسال:{' '}
+                              <span className="text-[#111315]">
+                                {showFull
+                                  ? `${order.city ? `${order.city}، ` : ''}${order.shippingAddress}`
+                                  : maskAddress(order.shippingAddress || '', order.city || '')}
+                              </span>
+                            </p>
+                          )}
+
+                          {orderItems.length > 0 ? (
+                            <div className="rounded-lg border border-black/[0.08] bg-white divide-y divide-black/[0.06]">
+                              {orderItems.map((item, itemIdx) => (
+                                <div
+                                  key={item.key || `${item.productId}-${itemIdx}`}
+                                  className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-[#111315] truncate">
+                                      {item.nameFa}
+                                    </p>
+                                    <p className="text-[#52565e] truncate tabular-nums-fa">
+                                      {[item.colorName, item.storageLabel].filter(Boolean).join(' · ')} · تعداد:{' '}
+                                      {toPersianDigits(item.qty)}
+                                    </p>
+                                  </div>
+                                  <div className="text-left shrink-0 tabular-nums-fa">
+                                    <p className="font-semibold text-[#111315]">
+                                      {formatToman(item.unitPrice * item.qty)}
+                                    </p>
+                                    <p className="text-[10px] text-[#7c818c]">
+                                      {formatTomanWords(item.unitPrice * item.qty)}
+                                    </p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[#52565e]">
+                              اقلام این سفارش در خلاصه دریافتی ثبت نشده است؛ برای مشاهده اقلام روی «مدیریت کامل سفارش» کلیک کنید.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-semibold text-[#111315] tabular-nums-fa">
-                        {formatToman(order.totalAmount)}
-                      </span>
-                      <OrderStatusBadge status={order.status} />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

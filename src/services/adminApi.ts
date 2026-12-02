@@ -4,6 +4,10 @@ import type {
   AdminNotification,
   AuditLogEntry,
   AuthUser,
+  BackInStockNotifyInput,
+  BackInStockNotifyResult,
+  BackInStockStatus,
+  BackInStockSubscription,
   BrandId,
   BrandInput,
   BrandItem,
@@ -53,6 +57,8 @@ import type {
   PurchaseOrderInput,
   PurchaseOrderStatus,
   RbacRole,
+  SendCouponEmailInput,
+  SendCouponEmailResult,
   ShippingMethod,
   ShippingMethodInput,
   StockMovement,
@@ -82,9 +88,11 @@ import {
   requestJson,
 } from './apiClient';
 import { invalidateCachePrefix } from './adminCache';
+import { computeDiscountPercent } from '../utils/formatters';
 import {
   normalizeAdminNotification,
   normalizeAuditLogEntry,
+  normalizeBackInStockSubscription,
   normalizeBrand,
   normalizeCategory,
   normalizeCmsBanner,
@@ -1285,17 +1293,21 @@ export const adminApi = {
     roleIds: string[]
   ): Promise<{ customer?: AdminCustomerSummary; roles?: RbacRole[] }> {
     const encoded = encodeURIComponent(customerId);
-    const raw = await requestJson<Record<string, unknown>>(
-      `/api/admin/customers/${encoded}/roles`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({ roleIds }),
-      }
-    );
+    const body = JSON.stringify({ roleIds, roles: roleIds });
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/customers/${encoded}/roles`, method: 'PUT', body },
+      { path: `/api/admin/customers/${encoded}/roles`, method: 'PATCH', body },
+      { path: `/api/admin/customers/${encoded}/roles`, method: 'POST', body },
+      { path: `/api/admin/users/${encoded}/roles`, method: 'PUT', body },
+    ]);
     invalidateCachePrefix('customers:');
     invalidateCachePrefix('audit-logs:');
-    const rolesRaw = Array.isArray(raw.roles) ? raw.roles.map((r, i) => normalizeRbacRole(r, i)) : undefined;
-    const customerRaw = raw.customer || raw.user ? normalizeCustomerSummary(raw.customer ?? raw.user) : undefined;
+    const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const rolesRaw = Array.isArray(obj.roles)
+      ? obj.roles.map((r, i) => normalizeRbacRole(r, i))
+      : undefined;
+    const customerCandidate = obj.customer ?? obj.user;
+    const customerRaw = customerCandidate ? normalizeCustomerSummary(customerCandidate) : undefined;
     return { customer: customerRaw, roles: rolesRaw };
   },
 
@@ -1304,20 +1316,32 @@ export const adminApi = {
     payload: { isBlocked?: boolean; isActive?: boolean; reason?: string }
   ): Promise<{ customer: AdminCustomerSummary }> {
     const encoded = encodeURIComponent(customerId);
-    const raw = await requestJson<unknown>(`/api/admin/customers/${encoded}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/customers/${encoded}/status`, method: 'PATCH', body },
+      { path: `/api/admin/customers/${encoded}/status`, method: 'PUT', body },
+      { path: `/api/admin/customers/${encoded}/status`, method: 'POST', body },
+      { path: `/api/admin/customers/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/users/${encoded}/status`, method: 'PATCH', body },
+    ]);
     invalidateCachePrefix('customers:');
     invalidateCachePrefix('audit-logs:');
-    return {
-      customer: parseEntityWrapper(
-        raw,
-        ['customer', 'user', 'data'],
-        normalizeCustomerSummary,
-        'پاسخ سرور پس از تغییر وضعیت حساب کاربر معتبر نیست.'
-      ),
-    };
+    try {
+      return {
+        customer: parseEntityWrapper(
+          raw,
+          ['customer', 'user', 'data'],
+          normalizeCustomerSummary,
+          'پاسخ سرور پس از تغییر وضعیت حساب کاربر معتبر نیست.'
+        ),
+      };
+    } catch (err) {
+      if (isMinimalAck(raw)) {
+        const refreshed = await this.getCustomer(customerId);
+        return { customer: refreshed.customer };
+      }
+      throw err;
+    }
   },
 
   async updateCustomerNote(
@@ -1435,6 +1459,35 @@ export const adminApi = {
     invalidateCachePrefix('coupons:');
     invalidateCachePrefix('audit-logs:');
     return res;
+  },
+
+  async sendCouponEmail(
+    code: string,
+    payload: SendCouponEmailInput
+  ): Promise<SendCouponEmailResult> {
+    const encoded = encodeURIComponent(code.trim());
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<Record<string, unknown>>([
+      { path: `/api/admin/coupons/${encoded}/send-email`, method: 'POST', body },
+      { path: `/api/admin/coupons/${encoded}/email`, method: 'POST', body },
+    ]);
+    invalidateCachePrefix('audit-logs:');
+    return {
+      sentCount:
+        typeof raw.sentCount === 'number'
+          ? raw.sentCount
+          : typeof raw.sent === 'number'
+            ? raw.sent
+            : Array.isArray(raw.recipients)
+              ? raw.recipients.length
+              : 0,
+      failedCount: typeof raw.failedCount === 'number' ? raw.failedCount : 0,
+      provider: typeof raw.provider === 'string' ? raw.provider : undefined,
+      recipients: Array.isArray(raw.recipients)
+        ? raw.recipients.filter((r): r is string => typeof r === 'string')
+        : undefined,
+      message: typeof raw.message === 'string' ? raw.message : undefined,
+    };
   },
 
   // Support Tickets (public.support_tickets)
@@ -1868,24 +1921,100 @@ export const adminApi = {
 
   // Phase 3: Bulk Product Operations, Image Upload & IMEI Device Registry
   async bulkUpdateProducts(payload: BulkProductActionInput): Promise<BulkProductActionResult> {
-    const raw = await requestJson<Record<string, unknown>>('/api/admin/products/bulk', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    const resolvedValue =
+      payload.action === 'adjust_price_percent'
+        ? payload.percentDelta
+        : payload.action === 'adjust_price_fixed'
+          ? payload.amountDeltaToman
+          : payload.action === 'set_category'
+            ? payload.categoryId ?? payload.category
+            : undefined;
+
+    const requestBody = JSON.stringify({
+      ...payload,
+      ...(resolvedValue !== undefined ? { value: resolvedValue } : {}),
     });
-    invalidateCachePrefix('products:');
-    invalidateCachePrefix('dashboard:');
-    invalidateCachePrefix('audit-logs:');
-    return {
-      updatedCount:
-        typeof raw.updatedCount === 'number'
-          ? raw.updatedCount
-          : typeof raw.updated === 'number'
-            ? raw.updated
-            : payload.productIds.length,
-      failedIds: Array.isArray(raw.failedIds)
-        ? raw.failedIds.filter((x): x is string => typeof x === 'string')
-        : undefined,
-    };
+
+    try {
+      const raw = await requestJson<Record<string, unknown>>('/api/admin/products/bulk', {
+        method: 'POST',
+        body: requestBody,
+      });
+      invalidateCachePrefix('products:');
+      invalidateCachePrefix('dashboard:');
+      invalidateCachePrefix('audit-logs:');
+      return {
+        updatedCount:
+          typeof raw.updatedCount === 'number'
+            ? raw.updatedCount
+            : typeof raw.updated === 'number'
+              ? raw.updated
+              : payload.productIds.length,
+        failedIds: Array.isArray(raw.failedIds)
+          ? raw.failedIds.filter((x): x is string => typeof x === 'string')
+          : undefined,
+      };
+    } catch (err) {
+      const canFallbackPerProduct =
+        isEndpointUnsupportedError(err) || (err instanceof ApiError && err.status >= 500);
+      if (!canFallbackPerProduct || payload.productIds.length === 0) {
+        throw err;
+      }
+
+      let updatedCount = 0;
+      const failedIds: string[] = [];
+
+      for (const id of payload.productIds) {
+        try {
+          if (payload.action === 'publish' || payload.action === 'unpublish') {
+            await this.updateProduct(id, { isPublished: payload.action === 'publish' });
+            updatedCount += 1;
+            continue;
+          }
+
+          if (payload.action === 'set_category') {
+            await this.updateProduct(id, {
+              category: payload.category,
+              ...(payload.categoryId ? { categoryId: payload.categoryId } : {}),
+            });
+            updatedCount += 1;
+            continue;
+          }
+
+          const { product } = await this.getProduct(id);
+          let nextPrice = product.price;
+
+          if (payload.action === 'adjust_price_percent') {
+            const pct = Number(payload.percentDelta) || 0;
+            nextPrice = Math.max(0, Math.round(product.price * (1 + pct / 100)));
+          } else if (payload.action === 'adjust_price_fixed') {
+            const delta = Number(payload.amountDeltaToman) || 0;
+            nextPrice = Math.max(0, Math.round(product.price + delta));
+          }
+
+          const discountPercent = computeDiscountPercent(nextPrice, product.originalPrice);
+          await this.updateProduct(id, {
+            price: nextPrice,
+            discountPercent,
+          });
+          updatedCount += 1;
+        } catch {
+          failedIds.push(id);
+        }
+      }
+
+      if (updatedCount === 0 && failedIds.length > 0) {
+        throw err;
+      }
+
+      invalidateCachePrefix('products:');
+      invalidateCachePrefix('dashboard:');
+      invalidateCachePrefix('audit-logs:');
+      return {
+        updatedCount,
+        ...(failedIds.length > 0 ? { failedIds } : {}),
+      };
+    }
   },
 
   async uploadAdminImage(file: File): Promise<{ url: string }> {
@@ -1986,19 +2115,41 @@ export const adminApi = {
       page: params.page,
       pageSize: params.pageSize,
     });
-    const raw = await requestWithRouteFallbacks<unknown>([
-      { path: `/api/admin/questions${qs}`, method: 'GET' },
-      { path: `/api/admin/product-questions${qs}`, method: 'GET' },
-      { path: `/api/admin/qa${qs}`, method: 'GET' },
-      { path: `/api/admin/support/questions${qs}`, method: 'GET' },
-      { path: `/api/questions${qs}`, method: 'GET' },
-    ]);
-    return parsePaginatedResponse(
-      raw,
-      normalizeProductQuestion,
-      ['questions', 'productQuestions', 'product_questions', 'qa'],
-      params.pageSize ?? 15
-    );
+
+    const paths = [
+      `/api/admin/questions${qs}`,
+      `/api/admin/product-questions${qs}`,
+      `/api/admin/qa${qs}`,
+      `/api/admin/support/questions${qs}`,
+      `/api/questions${qs}`,
+    ];
+
+    let firstServerError: unknown = null;
+    let lastError: unknown = null;
+
+    for (let i = 0; i < paths.length; i += 1) {
+      try {
+        const raw = await requestJson<unknown>(paths[i]);
+        return parsePaginatedResponse(
+          raw,
+          normalizeProductQuestion,
+          ['questions', 'productQuestions', 'product_questions', 'qa'],
+          params.pageSize ?? 15
+        );
+      } catch (err) {
+        lastError = err;
+        const canRetryRoute =
+          isEndpointUnsupportedError(err) || (err instanceof ApiError && err.status >= 500);
+        if (err instanceof ApiError && err.status >= 500 && !firstServerError) {
+          firstServerError = err;
+        }
+        if (!canRetryRoute || i === paths.length - 1) {
+          throw firstServerError ?? err;
+        }
+      }
+    }
+
+    throw firstServerError ?? lastError;
   },
 
   async answerQuestion(
@@ -2298,5 +2449,71 @@ export const adminApi = {
       slides: [...items].sort((a, b) => a.sortOrder - b.sortOrder),
     };
   },
+
+  // Phase 5: Back-in-Stock Notifications
+  async listBackInStockSubscriptions(params: {
+    search?: string;
+    status?: BackInStockStatus | 'all';
+    productId?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}): Promise<PaginatedResponse<BackInStockSubscription>> {
+    const qs = buildQueryString({
+      search: params.search || undefined,
+      status: params.status && params.status !== 'all' ? params.status : undefined,
+      productId: params.productId || undefined,
+      page: params.page,
+      pageSize: params.pageSize,
+    });
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/back-in-stock${qs}`, method: 'GET' },
+      { path: `/api/admin/stock-notifications${qs}`, method: 'GET' },
+      { path: `/api/admin/stock-alerts${qs}`, method: 'GET' },
+    ]);
+    return parsePaginatedResponse(
+      raw,
+      normalizeBackInStockSubscription,
+      ['subscriptions', 'notifications', 'stockNotifications', 'alerts'],
+      params.pageSize ?? 20
+    );
+  },
+
+  async notifyBackInStock(
+    payload: BackInStockNotifyInput
+  ): Promise<BackInStockNotifyResult> {
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<Record<string, unknown>>([
+      { path: '/api/admin/back-in-stock/notify', method: 'POST', body },
+      { path: '/api/admin/stock-notifications/notify', method: 'POST', body },
+      { path: '/api/admin/stock-alerts/notify', method: 'POST', body },
+    ]);
+    invalidateCachePrefix('back-in-stock:');
+    invalidateCachePrefix('audit-logs:');
+    return {
+      notifiedCount:
+        typeof raw.notifiedCount === 'number'
+          ? raw.notifiedCount
+          : typeof raw.sentCount === 'number'
+            ? raw.sentCount
+            : 0,
+      failedCount: typeof raw.failedCount === 'number' ? raw.failedCount : 0,
+      message: typeof raw.message === 'string' ? raw.message : undefined,
+    };
+  },
+
+  async deleteBackInStockSubscription(
+    id: string
+  ): Promise<{ deleted?: boolean; ok?: boolean }> {
+    const encoded = encodeURIComponent(id);
+    const res = await requestWithRouteFallbacks<{ deleted?: boolean; ok?: boolean }>([
+      { path: `/api/admin/back-in-stock/${encoded}`, method: 'DELETE' },
+      { path: `/api/admin/stock-notifications/${encoded}`, method: 'DELETE' },
+      { path: `/api/admin/stock-alerts/${encoded}`, method: 'DELETE' },
+    ]);
+    invalidateCachePrefix('back-in-stock:');
+    invalidateCachePrefix('audit-logs:');
+    return res;
+  },
 };
+
 

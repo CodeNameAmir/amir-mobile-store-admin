@@ -25,6 +25,7 @@ import { useToast } from '../../context/ToastContext';
 import {
   formatPersianDateTime,
   formatToman,
+  formatTomanWords,
   PO_STATUS_LABELS,
   toEnglishDigits,
   toPersianDigits,
@@ -34,6 +35,7 @@ import {
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { PriceInput } from '../ui/PriceInput';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { StatusTag } from '../ui/StatusBadge';
 import { SwitchToggle } from '../ui/SwitchToggle';
@@ -694,7 +696,10 @@ export function SuppliersAndPoTab({
                       {toPersianDigits(po.items.length)} ردیف
                     </td>
                     <td className="py-3 px-3 font-semibold text-[#111315] tabular-nums-fa whitespace-nowrap">
-                      {formatToman(po.totalCostToman)}
+                      <p>{formatToman(po.totalCostToman)}</p>
+                      <p className="text-[10px] font-normal text-[#7c818c]">
+                        {formatTomanWords(po.totalCostToman)}
+                      </p>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <StatusTag tone={PO_TONE[po.status]}>{PO_STATUS_LABELS[po.status]}</StatusTag>
@@ -868,35 +873,36 @@ export function SuppliersAndPoTab({
                 ))}
               </select>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  dir="ltr"
-                  aria-label="تعداد"
-                  value={lineQty}
-                  onChange={(e) => setLineQty(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-20 h-9 px-2 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] tabular-nums-fa"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  dir="ltr"
-                  aria-label="بهای خرید واحد"
-                  value={lineCost}
-                  onChange={(e) => setLineCost(Math.max(0, Number(e.target.value) || 0))}
-                  placeholder="فی خرید"
-                  className="flex-1 h-9 px-2 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] tabular-nums-fa"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleAddPoLine}
-                  disabled={!selectedVariantId}
-                >
-                  افزودن
-                </Button>
+              <div className="space-y-1">
+                <div className="flex items-start gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    dir="ltr"
+                    aria-label="تعداد"
+                    value={lineQty}
+                    onChange={(e) => setLineQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-20 h-9 px-2 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] tabular-nums-fa"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <PriceInput
+                      size="sm"
+                      ariaLabel="بهای خرید واحد"
+                      value={lineCost}
+                      onChange={(val) => setLineCost(val ?? 0)}
+                      placeholder="فی خرید"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleAddPoLine}
+                    disabled={!selectedVariantId}
+                  >
+                    افزودن
+                  </Button>
+                </div>
               </div>
             </div>
 

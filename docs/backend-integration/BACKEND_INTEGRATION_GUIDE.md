@@ -850,7 +850,7 @@ app.get('/api/orders/:code', async (req, res, next) => {
 
 ---
 
-## ۷. طرح توسعه بک‌اند برای فازهای ۱ تا ۵ (Migrations 003–006)
+## ۷. طرح توسعه بک‌اند برای فازهای ۱ تا ۵ (Migrations 003–007)
 
 اسکریپت‌های SQL زیر به‌صورت **Idempotent و Additive** در مسیر `docs/backend-integration/` آماده شده‌اند تا روی Supabase PostgreSQL اجرا شوند:
 
@@ -874,12 +874,16 @@ app.get('/api/orders/:code', async (req, res, next) => {
    - پرسش و پاسخ محصولات (`product_questions`)
    - سیستم مدیریت محتوا (`cms_posts`, `cms_banners`, `cms_faqs`)
    - اعلانات داخلی مدیران (`admin_notifications`)
+5. **`007_phase5_coupons_stock_notifications_fixes.sql`**:
+   - کد تخفیف اولین خرید و کد تخفیف اختصاصی برای یک یا چند کاربر (`coupons.first_purchase_only`, `coupons.allowed_user_ids`)
+   - جدول اطلاع‌رسانی موجود شدن محصول (`product_stock_notifications`)
+   - تکمیل ستون‌های مسدودیت مشتریان (`app_users.is_active`, `is_blocked`, `internal_note`) و جدول پرسش و پاسخ (`product_questions`)
 
 ### فهرست کامل Endpointهای مورد انتظار در Render Express API
 
 - **امنیت، RBAC و CRM مشتریان**:
   - `GET /api/admin/roles` · `PUT /api/admin/roles/:id/permissions`
-  - `PUT /api/admin/customers/:id/roles` · `PATCH /api/admin/customers/:id/status` · `PATCH /api/admin/customers/:id/notes`
+  - `GET /api/admin/customers/:id` · `PUT /api/admin/customers/:id/roles` · `PATCH /api/admin/customers/:id/status` · `PATCH /api/admin/customers/:id/notes`
   - `POST /api/admin/audit-logs/sensitive-access`
 - **سفارش‌ها، پرداخت و مرجوعی**:
   - `POST /api/admin/orders/:code/cancel`
@@ -887,6 +891,7 @@ app.get('/api/orders/:code', async (req, res, next) => {
   - `GET /api/admin/returns` · `PATCH /api/admin/returns/:id`
 - **انبار، تامین‌کنندگان و IMEI**:
   - `GET /api/admin/warehouse-stock` · `GET /api/admin/stock-movements` · `POST /api/admin/stock-movements` · `POST /api/admin/warehouse-transfers`
+  - `GET /api/admin/back-in-stock` · `POST /api/admin/back-in-stock/notify` · `DELETE /api/admin/back-in-stock/:id`
   - `GET|POST|PATCH|DELETE /api/admin/suppliers` · `GET|POST /api/admin/purchase-orders` · `POST /api/admin/purchase-orders/:id/receive`
   - `GET /api/admin/imei` · `POST /api/admin/imei/batch` · `PATCH /api/admin/imei/:id`
 - **محصولات، آپلود و سئو**:
@@ -894,12 +899,12 @@ app.get('/api/orders/:code', async (req, res, next) => {
   - `POST /api/admin/uploads` (`multipart/form-data` روی Supabase Storage با اعتبارسنجی MIME و حجم)
 - **روش‌های ارسال، کوپن‌ها، محتوا، Q&A و اعلانات**:
   - `GET|POST|PATCH|DELETE /api/admin/shipping-methods`
-  - `GET /api/admin/coupons/:code/redemptions`
-  - `GET|PATCH|DELETE /api/admin/questions`
+  - `GET /api/admin/coupons/:code/redemptions` · `POST /api/admin/coupons/:code/send-email`
+  - `GET|PATCH|DELETE /api/admin/questions` (و `product-questions`)
   - `GET|POST|PATCH|DELETE /api/admin/content/posts` · `/banners` · `/faqs`
   - `GET /api/admin/notifications` · `PATCH /api/admin/notifications/:id/read`
 
-> **نکته:** در تمام مسیرهای فوق باید بررسی `requireAuth`، بررسی مجوز RBAC متناسب با هر عملیات و ثبت رویداد در `admin_audit_logs` انجام شود.
+> **نکته:** در تمام مسیرهای فوق باید بررسی `requireAuth`، بررسی مجوز RBAC متناسب با هر عملیات و ثبت رویداد در `admin_audit_logs` انجام شود. برای ارسال ایمیل واقعی، متغیر محیطی `RESEND_API_KEY` (و در صورت نیاز `EMAIL_FROM`) را در Render تنظیم کنید.
 
 ---
 

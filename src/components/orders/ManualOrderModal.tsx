@@ -12,7 +12,7 @@ import type {
 import { adminApi } from '../../services/adminApi';
 import { ApiError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
-import { formatToman, toEnglishDigits, toPersianDigits } from '../../utils/formatters';
+import { formatToman, formatTomanWords, toEnglishDigits, toPersianDigits } from '../../utils/formatters';
 import {
   computeManualOrderTotals,
   generateManualOrderCode,
@@ -21,6 +21,7 @@ import {
 } from '../../utils/manualOrder';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { PriceInput } from '../ui/PriceInput';
 
 interface ManualOrderModalProps {
   open: boolean;
@@ -566,19 +567,17 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
                     <label className="block text-[11px] font-medium text-[#52565e] mb-1">
                       قیمت واحد (تومان)
                     </label>
-                    <input
-                      type="number"
-                      min={0}
-                      dir="ltr"
+                    <PriceInput
+                      size="sm"
+                      ariaLabel="قیمت واحد (تومان)"
                       value={row.unitPrice}
-                      onChange={(e) => {
-                        const nextPrice = Math.max(0, Number(toEnglishDigits(e.target.value)) || 0);
+                      onChange={(val) => {
+                        const nextPrice = val ?? 0;
                         handleUpdateLine(row.rowId, {
                           unitPrice: nextPrice,
                           originalUnitPrice: Math.max(nextPrice, row.originalUnitPrice ?? nextPrice),
                         });
                       }}
-                      className="w-full h-8 px-2.5 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
                     />
                   </div>
 
@@ -667,16 +666,10 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             <label htmlFor="mo-shipping" className="block text-xs font-medium text-[#111315] mb-1">
               هزینه ارسال (تومان)
             </label>
-            <input
+            <PriceInput
               id="mo-shipping"
-              type="number"
-              min={0}
-              dir="ltr"
               value={shippingCost}
-              onChange={(e) =>
-                setShippingCost(Math.max(0, Number(toEnglishDigits(e.target.value)) || 0))
-              }
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              onChange={(val) => setShippingCost(val ?? 0)}
             />
           </div>
 
@@ -684,16 +677,10 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             <label htmlFor="mo-discount" className="block text-xs font-medium text-[#111315] mb-1">
               تخفیف دستی / کوپن (تومان)
             </label>
-            <input
+            <PriceInput
               id="mo-discount"
-              type="number"
-              min={0}
-              dir="ltr"
               value={couponDiscount}
-              onChange={(e) =>
-                setCouponDiscount(Math.max(0, Number(toEnglishDigits(e.target.value)) || 0))
-              }
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              onChange={(val) => setCouponDiscount(val ?? 0)}
             />
           </div>
 
@@ -751,9 +738,14 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             )}
             <span>ارسال: {totals.shippingCost > 0 ? formatToman(totals.shippingCost) : 'رایگان'}</span>
           </div>
-          <div className="text-sm font-semibold text-[#111315]">
-            مبلغ نهایی سفارش:{' '}
-            <span className="text-[#0f49bd]">{formatToman(totals.totalAmount)}</span>
+          <div className="text-left">
+            <div className="text-sm font-semibold text-[#111315]">
+              مبلغ نهایی سفارش:{' '}
+              <span className="text-[#0f49bd]">{formatToman(totals.totalAmount)}</span>
+            </div>
+            <p className="text-[11px] text-[#52565e] mt-0.5">
+              {formatTomanWords(totals.totalAmount)}
+            </p>
           </div>
         </div>
       </form>

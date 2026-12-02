@@ -25,6 +25,7 @@ import {
   formatPersianDateTime,
   formatPersianNumber,
   formatToman,
+  formatTomanWords,
   ORDER_STATUS_LABELS,
   toPersianDigits,
 } from '../utils/formatters';
@@ -32,6 +33,7 @@ import {
   computePeriodicSalesMetrics,
   mergeServerAndOrderPeriodicMetrics,
   resolveDashboardSeries,
+  resolveStatusBreakdown,
 } from '../utils/salesAnalytics';
 import { maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
@@ -209,7 +211,7 @@ export function DashboardPage() {
   }
 
   const metrics = data.metrics;
-  const safeStatusBreakdown = Array.isArray(data.statusBreakdown) ? data.statusBreakdown : [];
+  const safeStatusBreakdown = resolveStatusBreakdown(data.statusBreakdown, effectiveOrders);
   const safeLowStockProducts = Array.isArray(data.lowStockProducts) ? data.lowStockProducts : [];
   const safeRecentOrders = Array.isArray(data.recentOrders) ? data.recentOrders : [];
   const safeTopSelling = Array.isArray(data.topSellingProducts) ? data.topSellingProducts : [];
@@ -318,6 +320,9 @@ export function DashboardPage() {
           <div>
             <p className="text-2xl font-semibold text-[#111315] tabular-nums-fa">
               {formatToman(metrics.confirmedRevenue)}
+            </p>
+            <p className="mt-0.5 text-[11px] font-medium text-[#52565e]">
+              {formatTomanWords(metrics.confirmedRevenue)}
             </p>
             <p className="mt-1 text-xs text-[#52565e] tabular-nums-fa">
               سفارش‌های پرداخت‌شده و غیرلغو در {formatPersianNumber(metrics.totalOrders)} سفارش کل

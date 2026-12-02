@@ -12,13 +12,14 @@ import {
   calculateProfitMargin,
   formatPersianNumber,
   formatToman,
-  toEnglishDigits,
+  formatTomanWords,
   toPersianDigits,
   validateVariantInput,
 } from '../../utils/formatters';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { PriceInput } from '../ui/PriceInput';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { StatusTag } from '../ui/StatusBadge';
 import { SwitchToggle } from '../ui/SwitchToggle';
@@ -442,6 +443,7 @@ export function ProductVariantsSection({
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap tabular-nums-fa">
                       <p className="font-semibold text-[#111315]">{formatToman(v.priceToman)}</p>
+                      <p className="text-[10px] text-[#7c818c]">{formatTomanWords(v.priceToman)}</p>
                       {v.costPriceToman ? (
                         <p className="text-[11px] text-[#7c818c]">
                           تمام‌شده: {formatToman(v.costPriceToman, false)}
@@ -718,23 +720,12 @@ export function ProductVariantsSection({
               <label htmlFor="var-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                 قیمت فروش (تومان) *
               </label>
-              <input
+              <PriceInput
                 id="var-price"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={form.priceToman || ''}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    priceToman: Math.max(0, Number(toEnglishDigits(e.target.value)) || 0),
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs font-semibold text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                value={form.priceToman}
+                onChange={(val) => setForm((p) => ({ ...p, priceToman: val ?? 0 }))}
+                placeholder="مثلاً ۶۵٬۰۰۰٬۰۰۰"
               />
-              <p className="mt-1 text-[11px] text-[#0f49bd] tabular-nums-fa">
-                {form.priceToman > 0 ? formatToman(form.priceToman) : 'وارد نشده'}
-              </p>
               {formErrors.priceToman && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.priceToman}</p>
               )}
@@ -744,21 +735,12 @@ export function ProductVariantsSection({
               <label htmlFor="var-orig-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                 قیمت قبل از تخفیف (تومان)
               </label>
-              <input
+              <PriceInput
                 id="var-orig-price"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={form.originalPriceToman ?? ''}
-                onChange={(e) => {
-                  const raw = toEnglishDigits(e.target.value).trim();
-                  setForm((p) => ({
-                    ...p,
-                    originalPriceToman: raw ? Number(raw) : null,
-                  }));
-                }}
+                nullable
+                value={form.originalPriceToman ?? null}
+                onChange={(val) => setForm((p) => ({ ...p, originalPriceToman: val }))}
                 placeholder="اختیاری"
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
               />
               {formErrors.originalPriceToman && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.originalPriceToman}</p>
@@ -769,27 +751,18 @@ export function ProductVariantsSection({
               <label htmlFor="var-cost-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                 قیمت خرید / تمام‌شده
               </label>
-              <input
+              <PriceInput
                 id="var-cost-price"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={form.costPriceToman ?? ''}
-                onChange={(e) => {
-                  const raw = toEnglishDigits(e.target.value).trim();
-                  setForm((p) => ({
-                    ...p,
-                    costPriceToman: raw ? Number(raw) : null,
-                  }));
-                }}
+                nullable
+                value={form.costPriceToman ?? null}
+                onChange={(val) => setForm((p) => ({ ...p, costPriceToman: val }))}
                 placeholder="اختیاری"
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                hint={
+                  liveMargin
+                    ? `سود تقریبی: ${formatPersianNumber(liveMargin.profitToman)} ت (${toPersianDigits(liveMargin.marginPercent)}٪)`
+                    : 'فقط در پنل ادمین نمایش داده می‌شود'
+                }
               />
-              <p className="mt-1 text-[11px] text-[#52565e] tabular-nums-fa">
-                {liveMargin
-                  ? `سود تقریبی: ${formatPersianNumber(liveMargin.profitToman)} ت (${toPersianDigits(liveMargin.marginPercent)}٪)`
-                  : 'فقط در پنل ادمین نمایش داده می‌شود'}
-              </p>
               {formErrors.costPriceToman && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.costPriceToman}</p>
               )}
@@ -871,14 +844,11 @@ export function ProductVariantsSection({
               <label htmlFor="mx-price" className="block text-xs font-medium text-[#111315] mb-1.5">
                 قیمت پایه فروش (تومان) *
               </label>
-              <input
+              <PriceInput
                 id="mx-price"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={matrixPrice || ''}
-                onChange={(e) => setMatrixPrice(Math.max(0, Number(toEnglishDigits(e.target.value)) || 0))}
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs font-semibold text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                value={matrixPrice}
+                onChange={(val) => setMatrixPrice(val ?? 0)}
+                placeholder="مثلاً ۶۵٬۰۰۰٬۰۰۰"
               />
             </div>
 

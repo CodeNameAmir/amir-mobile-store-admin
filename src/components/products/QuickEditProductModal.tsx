@@ -3,12 +3,12 @@ import { ExternalLink, Zap } from 'lucide-react';
 import type { Product, ProductInput } from '../../types/admin';
 import {
   computeDiscountPercent,
-  formatToman,
   toEnglishDigits,
   toPersianDigits,
 } from '../../utils/formatters';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { PriceInput } from '../ui/PriceInput';
 
 interface QuickEditProductModalProps {
   product: Product | null;
@@ -169,40 +169,26 @@ export function QuickEditProductModal({
             <label htmlFor="qe-price" className="block text-xs font-medium text-[#111315] mb-1.5">
               قیمت فروش (تومان) *
             </label>
-            <input
+            <PriceInput
               id="qe-price"
-              type="number"
-              min={0}
-              dir="ltr"
-              value={price || ''}
-              onChange={(e) => setPrice(Number(toEnglishDigits(e.target.value)) || 0)}
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-sm font-medium text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              value={price}
+              onChange={(val) => setPrice(val ?? 0)}
+              placeholder="مثلاً ۴۵٬۰۰۰٬۰۰۰"
             />
-            <p className="mt-1 text-[11px] text-[#52565e] tabular-nums-fa">
-              {price > 0 ? formatToman(price) : '—'}
-            </p>
           </div>
 
           <div>
             <label htmlFor="qe-orig-price" className="block text-xs font-medium text-[#111315] mb-1.5">
               قیمت قبل از تخفیف (تومان)
             </label>
-            <input
+            <PriceInput
               id="qe-orig-price"
-              type="number"
-              min={0}
-              dir="ltr"
-              value={originalPrice ?? ''}
-              onChange={(e) => {
-                const raw = toEnglishDigits(e.target.value).trim();
-                setOriginalPrice(raw ? Number(raw) : null);
-              }}
+              nullable
+              value={originalPrice}
+              onChange={(val) => setOriginalPrice(val)}
               placeholder="اختیاری"
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-sm text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              hint={discountPercent > 0 ? `${toPersianDigits(discountPercent)}٪ تخفیف محاسبه‌شده` : 'بدون تخفیف'}
             />
-            <p className="mt-1 text-[11px] text-[#0f49bd] tabular-nums-fa">
-              {discountPercent > 0 ? `${toPersianDigits(discountPercent)}٪ تخفیف محاسبه‌شده` : 'بدون تخفیف'}
-            </p>
           </div>
         </div>
 

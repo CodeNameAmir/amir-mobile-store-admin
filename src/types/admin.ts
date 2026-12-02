@@ -749,6 +749,13 @@ export interface AdminUiPreferences {
 // Coupons (public.coupons)
 export type CouponDiscountType = 'fixed' | 'percent';
 
+export interface CouponTargetedUser {
+  id: string;
+  fullName?: string;
+  email: string;
+  phone?: string;
+}
+
 export interface CouponItem {
   code: string;
   discountType: CouponDiscountType;
@@ -762,6 +769,9 @@ export interface CouponItem {
   usageLimit?: number | null;
   usedCount?: number;
   perUserLimit?: number | null;
+  firstPurchaseOnly?: boolean;
+  allowedUserIds?: string[];
+  allowedUsers?: CouponTargetedUser[];
   createdAt?: string;
 }
 
@@ -777,6 +787,31 @@ export interface CouponInput {
   expiresAt?: string | null;
   usageLimit?: number | null;
   perUserLimit?: number | null;
+  firstPurchaseOnly?: boolean;
+  allowedUserIds?: string[];
+}
+
+export type CouponEmailRecipientMode =
+  | 'targeted'
+  | 'selected'
+  | 'all_customers'
+  | 'newsletter'
+  | 'custom';
+
+export interface SendCouponEmailInput {
+  recipientMode?: CouponEmailRecipientMode;
+  recipientUserIds?: string[];
+  recipientEmails?: string[];
+  subject: string;
+  message: string;
+}
+
+export interface SendCouponEmailResult {
+  sentCount: number;
+  failedCount?: number;
+  provider?: string;
+  recipients?: string[];
+  message?: string;
 }
 
 export interface CouponRedemption {
@@ -787,6 +822,44 @@ export interface CouponRedemption {
   customerName?: string | null;
   discountAmount: number;
   redeemedAt: string;
+}
+
+// Back-in-Stock Notifications (Phase 5)
+export type BackInStockStatus = 'pending' | 'notified' | 'cancelled';
+export type BackInStockChannel = 'email' | 'sms' | 'both';
+
+export interface BackInStockSubscription {
+  id: string;
+  productId: string;
+  productNameFa?: string | null;
+  productImage?: string | null;
+  productInStock?: boolean;
+  productStockCount?: number;
+  variantId?: string | null;
+  variantLabel?: string | null;
+  userId?: string | null;
+  customerName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  channel: BackInStockChannel;
+  status: BackInStockStatus;
+  notifiedAt?: string | null;
+  createdAt: string;
+}
+
+export interface BackInStockNotifyInput {
+  subscriptionIds?: string[];
+  productId?: string;
+  channel?: BackInStockChannel;
+  onlyInStock?: boolean;
+  notifyAllInStock?: boolean;
+  customMessage?: string;
+}
+
+export interface BackInStockNotifyResult {
+  notifiedCount: number;
+  failedCount?: number;
+  message?: string;
 }
 
 // Payments & Refunds (Phase 2)

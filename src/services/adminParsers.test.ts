@@ -4,6 +4,7 @@ import { ApiError } from './apiClient';
 import { adminApi } from './adminApi';
 import {
   normalizeAuditLogEntry,
+  normalizeBackInStockSubscription,
   normalizeBrand,
   normalizeCategory,
   normalizeCmsPost,
@@ -674,4 +675,48 @@ test('normalizeCmsPost supports both cms_posts and live blog_posts shapes', () =
   assert.equal(fromBlogApi.categoryFa, 'مقایسه تخصصی');
   assert.equal(fromBlogApi.status, 'published');
 });
+
+test('Phase 5 normalizers parse targeted/first-purchase coupons, back-in-stock subscriptions, and dashboard aliases', () => {
+  const targetedCoupon = normalizeCoupon({
+    code: 'FIRST-VIP',
+    discount_type: 'percent',
+    discount_value: 15,
+    first_purchase_only: true,
+    allowed_user_ids: ['u-1', 'u-2'],
+    allowed_users: [
+      { id: 'u-1', full_name: 'سارا محمدی', email: 'sara@example.com', phone: '09121112233' },
+    ],
+  });
+  assert.equal(targetedCoupon.firstPurchaseOnly, true);
+  assert.deepEqual(targetedCoupon.allowedUserIds, ['u-1', 'u-2']);
+  assert.equal(targetedCoupon.allowedUsers?.[0].fullName, 'سارا محمدی');
+
+  const stockSub = normalizeBackInStockSubscription({
+    id: 'sub-1',
+    product_id: 'iphone-16-pro',
+    products: { name_fa: 'آیفون ۱۶ پرو', in_stock: true, stock_count: 4 },
+    customer_name: 'میلاد حسینی',
+    email: 'milad@example.com',
+    phone: '09123334455',
+    channel: 'both',
+    status: 'pending',
+    created_at: '2026-12-01T10:00:00Z',
+  });
+  assert.equal(stockSub.productNameFa, 'آیفون ۱۶ پرو');
+  assert.equal(stockSub.productInStock, true);
+  assert.equal(stockSub.productStockCount, 4);
+  assert.equal(stockSub.channel, 'both');
+  assert.equal(stockSub.status, 'pending');
+
+  const dashAliases = parseDashboardResponse({
+    metrics: { total_products: 3, total_orders: 2, confirmed_revenue: 40_000_000 },
+    revenue_series: [{ date: '۱۰ آذر', amount: 40_000_000, count: 2 }],
+    orders_by_status: { paid: 2 },
+  });
+  assert.equal(dashAliases.revenueSeries[0].label, '۱۰ آذر');
+  assert.equal(dashAliases.revenueSeries[0].revenue, 40_000_000);
+  assert.equal(dashAliases.revenueSeries[0].ordersCount, 2);
+  assert.deepEqual(dashAliases.statusBreakdown, [{ status: 'paid', count: 2 }]);
+});
+
 

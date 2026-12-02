@@ -2,6 +2,8 @@ import type {
   DashboardGranularity,
   DashboardMetrics,
   OrderRecord,
+  OrderStatus,
+  OrderStatusBreakdown,
   RevenueSeriesPoint,
 } from '../types/admin';
 import { toEnglishDigits, toPersianDigits } from './formatters';
@@ -444,15 +446,14 @@ export function resolveDashboardSeries(params: {
 }): RevenueSeriesPoint[] {
   const safeServer = Array.isArray(params.serverSeries) ? params.serverSeries : [];
   const hasOrders = params.orders.length > 0;
+  const hasDateFilter = Boolean(params.dateFrom?.trim() || params.dateTo?.trim());
 
   if (safeServer.length > 0) {
-    // If backend returned identical data for non-daily granularity as the daily baseline,
-    // compute accurate Persian Jalali buckets directly from orders when orders are loaded.
     if (
-      params.granularity !== 'daily' &&
       hasOrders &&
       Array.isArray(params.dailyBaselineSeries) &&
       params.dailyBaselineSeries.length > 0 &&
+      (params.granularity !== 'daily' || hasDateFilter) &&
       areRevenueSeriesEqual(safeServer, params.dailyBaselineSeries)
     ) {
       return buildRevenueSeriesFromOrders(params.orders, params.granularity, {
@@ -461,6 +462,29 @@ export function resolveDashboardSeries(params: {
         now: params.now,
       });
     }
+
+    if (hasOrders) {
+      const serverRevenueSum = safeServer.reduce(
+        (sum, p) => sum + (Number.isFinite(p.revenue) ? Math.max(0, p.revenue) : 0),
+        0
+      );
+      const serverOrdersSum = safeServer.reduce(
+        (sum, p) => sum + (Number.isFinite(p.ordersCount) ? Math.max(0, p.ordersCount) : 0),
+        0
+      );
+
+      if (serverRevenueSum === 0 && serverOrdersSum === 0) {
+        const computed = buildRevenueSeriesFromOrders(params.orders, params.granularity, {
+          dateFrom: params.dateFrom,
+          dateTo: params.dateTo,
+          now: params.now,
+        });
+        if (computed.some((p) => p.revenue > 0 || p.ordersCount > 0)) {
+          return computed;
+        }
+      }
+    }
+
     return safeServer;
   }
 
@@ -473,4 +497,61 @@ export function resolveDashboardSeries(params: {
   }
 
   return [];
+}
+
+const ORDERED_STATUS_KEYS: readonly OrderStatus[] = [
+  'pending_payment',
+  'paid',
+  'preparing',
+  'shipped',
+  'delivered',
+  'cancelled',
+  'expired',
+  'returned',
+];
+
+export function resolveStatusBreakdown(
+  serverBreakdown: OrderStatusBreakdown[] | undefined | null,
+  orders: OrderRecord[]
+): OrderStatusBreakdown[] {
+  const safeServer = Array.isArray(serverBreakdown)
+    ? serverBreakdown
+        .filter((item) => Boolean(item && item.status))
+        .map((item) => ({
+          status: item.status,
+          count: Number.isFinite(item.count) ? Math.max(0, Math.round(item.count)) : 0,
+        }))
+    : [];
+
+  const serverTotal = safeServer.reduce((sum, item) => sum + item.count, 0);
+  if (safeServer.length > 0 && serverTotal > 0) {
+    return safeServer;
+  }
+
+  if (orders.length > 0) {
+    const counts = new Map<OrderStatus, number>();
+    for (const order of orders) {
+      if (!order?.status) continue;
+      counts.set(order.status, (counts.get(order.status) ?? 0) + 1);
+    }
+
+    const result: OrderStatusBreakdown[] = [];
+    for (const status of ORDERED_STATUS_KEYS) {
+      const count = counts.get(status) ?? 0;
+      if (count > 0) {
+        result.push({ status, count });
+        counts.delete(status);
+      }
+    }
+    for (const [status, count] of counts.entries()) {
+      if (count > 0) {
+        result.push({ status, count });
+      }
+    }
+    if (result.length > 0) {
+      return result;
+    }
+  }
+
+  return safeServer;
 }

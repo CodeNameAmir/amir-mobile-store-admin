@@ -3,9 +3,10 @@ import { Plus, RefreshCw, Save, Store, Trash2 } from 'lucide-react';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
-import { formatToman, toEnglishDigits } from '../../utils/formatters';
+import { toEnglishDigits } from '../../utils/formatters';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { PriceInput } from '../ui/PriceInput';
 import { EndpointUnsupportedState, ErrorState, LoadingSkeleton } from '../ui/StateViews';
 
 const KNOWN_KEYS = new Set([
@@ -228,20 +229,12 @@ export function StoreSettingsPanel() {
             <label htmlFor="ss-shipping-threshold" className="block text-xs font-medium text-[#111315] mb-1.5">
               آستانه ارسال رایگان به تومان (free_shipping_threshold)
             </label>
-            <input
+            <PriceInput
               id="ss-shipping-threshold"
-              type="number"
-              min={0}
-              dir="ltr"
               value={freeShippingThreshold}
-              onChange={(e) =>
-                setFreeShippingThreshold(Math.max(0, Number(toEnglishDigits(e.target.value)) || 0))
-              }
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs font-semibold text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+              onChange={(val) => setFreeShippingThreshold(val ?? 0)}
+              hint={freeShippingThreshold === 0 ? 'ارسال رایگان برای همه سفارش‌ها' : undefined}
             />
-            <p className="mt-1 text-[11px] text-[#0f49bd] tabular-nums-fa">
-              {freeShippingThreshold > 0 ? formatToman(freeShippingThreshold) : 'ارسال رایگان برای همه سفارش‌ها'}
-            </p>
           </div>
 
           <div>

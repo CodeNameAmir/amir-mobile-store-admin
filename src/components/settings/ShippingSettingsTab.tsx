@@ -6,6 +6,7 @@ import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
 import {
   formatToman,
+  formatTomanWords,
   toEnglishDigits,
   toPersianDigits,
   validateShippingMethodInput,
@@ -13,6 +14,7 @@ import {
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { PriceInput } from '../ui/PriceInput';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { StatusTag } from '../ui/StatusBadge';
 import { SwitchToggle } from '../ui/SwitchToggle';
@@ -259,12 +261,28 @@ export function ShippingSettingsTab() {
                       </p>
                     </td>
                     <td className="py-3 px-3 font-medium text-[#111315] tabular-nums-fa whitespace-nowrap">
-                      {method.baseCostToman > 0 ? formatToman(method.baseCostToman) : 'رایگان'}
+                      {method.baseCostToman > 0 ? (
+                        <div>
+                          <p>{formatToman(method.baseCostToman)}</p>
+                          <p className="text-[10px] font-normal text-[#7c818c]">
+                            {formatTomanWords(method.baseCostToman)}
+                          </p>
+                        </div>
+                      ) : (
+                        'رایگان'
+                      )}
                     </td>
                     <td className="py-3 px-3 text-[#52565e] tabular-nums-fa whitespace-nowrap">
-                      {method.freeAboveToman && method.freeAboveToman > 0
-                        ? formatToman(method.freeAboveToman)
-                        : '—'}
+                      {method.freeAboveToman && method.freeAboveToman > 0 ? (
+                        <div>
+                          <p>{formatToman(method.freeAboveToman)}</p>
+                          <p className="text-[10px] text-[#7c818c]">
+                            {formatTomanWords(method.freeAboveToman)}
+                          </p>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="py-3 px-3 text-[#111315] whitespace-nowrap">
                       {toPersianDigits(method.estimatedDays)}
@@ -409,19 +427,10 @@ export function ShippingSettingsTab() {
               <label htmlFor="ship-cost" className="block text-xs font-medium text-[#111315] mb-1.5">
                 هزینه پایه (تومان)
               </label>
-              <input
+              <PriceInput
                 id="ship-cost"
-                type="number"
-                min={0}
-                dir="ltr"
                 value={form.baseCostToman}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    baseCostToman: Math.max(0, Number(toEnglishDigits(e.target.value)) || 0),
-                  }))
-                }
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
+                onChange={(val) => setForm((p) => ({ ...p, baseCostToman: val ?? 0 }))}
               />
               {formErrors.baseCostToman && (
                 <p className="mt-1 text-xs text-[#b42318]">{formErrors.baseCostToman}</p>
@@ -432,18 +441,12 @@ export function ShippingSettingsTab() {
               <label htmlFor="ship-free" className="block text-xs font-medium text-[#111315] mb-1.5">
                 ارسال رایگان برای خرید بالای (تومان)
               </label>
-              <input
+              <PriceInput
                 id="ship-free"
-                type="number"
-                min={0}
-                dir="ltr"
-                value={form.freeAboveToman ?? ''}
-                onChange={(e) => {
-                  const raw = toEnglishDigits(e.target.value).trim();
-                  setForm((p) => ({ ...p, freeAboveToman: raw ? Number(raw) : null }));
-                }}
+                nullable
+                value={form.freeAboveToman ?? null}
+                onChange={(val) => setForm((p) => ({ ...p, freeAboveToman: val }))}
                 placeholder="اختیاری"
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] tabular-nums-fa focus:outline-none focus:border-[#0f49bd]"
               />
             </div>
 

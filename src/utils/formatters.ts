@@ -349,6 +349,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'coupon.create': 'ایجاد کد تخفیف',
   'coupon.update': 'ویرایش کد تخفیف',
   'coupon.delete': 'حذف کد تخفیف',
+  'coupon.send_email': 'ارسال کد تخفیف از طریق ایمیل',
+  'stock_notification.notify': 'ارسال اطلاع‌رسانی موجود شدن محصول',
+  'stock_notification.delete': 'حذف درخواست اطلاع‌رسانی موجودی',
   'ticket.update': 'پاسخ یا تغییر وضعیت تیکت پشتیبانی',
   'review.update': 'تایید یا ویرایش دیدگاه محصول',
   'review.delete': 'حذف دیدگاه محصول',
@@ -360,6 +363,101 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'home_slide.delete': 'حذف اسلاید صفحه اصلی',
   'home_slide.reset': 'بازگردانی اسلایدهای پیش‌فرض صفحه اصلی',
 };
+
+const PERSIAN_ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'] as const;
+const PERSIAN_TEENS = [
+  'ده',
+  'یازده',
+  'دوازده',
+  'سیزده',
+  'چهارده',
+  'پانزده',
+  'شانزده',
+  'هفده',
+  'هجده',
+  'نوزده',
+] as const;
+const PERSIAN_TENS = [
+  '',
+  '',
+  'بیست',
+  'سی',
+  'چهل',
+  'پنجاه',
+  'شصت',
+  'هفتاد',
+  'هشتاد',
+  'نود',
+] as const;
+const PERSIAN_HUNDREDS = [
+  '',
+  'صد',
+  'دویست',
+  'سیصد',
+  'چهارصد',
+  'پانصد',
+  'ششصد',
+  'هفتصد',
+  'هشتصد',
+  'نهصد',
+] as const;
+const PERSIAN_SCALES = ['', 'هزار', 'میلیون', 'میلیارد', 'تریلیون', 'کوادریلیون'] as const;
+
+function threeDigitsToPersianWords(chunk: number): string {
+  const parts: string[] = [];
+  const hundreds = Math.floor(chunk / 100);
+  const remainder = chunk % 100;
+
+  if (hundreds > 0 && PERSIAN_HUNDREDS[hundreds]) {
+    parts.push(PERSIAN_HUNDREDS[hundreds]);
+  }
+
+  if (remainder >= 10 && remainder < 20) {
+    parts.push(PERSIAN_TEENS[remainder - 10]);
+  } else {
+    const tens = Math.floor(remainder / 10);
+    const ones = remainder % 10;
+    if (tens >= 2 && PERSIAN_TENS[tens]) {
+      parts.push(PERSIAN_TENS[tens]);
+    }
+    if (ones > 0 && PERSIAN_ONES[ones]) {
+      parts.push(PERSIAN_ONES[ones]);
+    }
+  }
+
+  return parts.join(' و ');
+}
+
+export function numberToPersianWords(value: number): string {
+  if (!Number.isFinite(value)) return 'صفر';
+  const rounded = Math.round(value);
+  if (rounded === 0) return 'صفر';
+
+  const isNegative = rounded < 0;
+  let remaining = Math.abs(rounded);
+
+  const chunks: string[] = [];
+  let scaleIndex = 0;
+
+  while (remaining > 0 && scaleIndex < PERSIAN_SCALES.length) {
+    const chunk = remaining % 1000;
+    if (chunk > 0) {
+      const chunkWords = threeDigitsToPersianWords(chunk);
+      const scale = PERSIAN_SCALES[scaleIndex];
+      chunks.unshift(scale ? `${chunkWords} ${scale}` : chunkWords);
+    }
+    remaining = Math.floor(remaining / 1000);
+    scaleIndex += 1;
+  }
+
+  const joined = chunks.join(' و ') || 'صفر';
+  return isNegative ? `منفی ${joined}` : joined;
+}
+
+export function formatTomanWords(amount: number, includeUnit = true): string {
+  const words = numberToPersianWords(amount);
+  return includeUnit ? `${words} تومان` : words;
+}
 
 export function toPersianDigits(input: number | string): string {
   return String(input).replace(/\d/g, (digit) => PERSIAN_DIGITS[Number(digit)] ?? digit);
