@@ -102,18 +102,152 @@ export function formatJalaliShortMonthYearLabel(year: number, month: number): st
   return `${monthName} ${toPersianDigits(shortYear)}`;
 }
 
+const JALALI_MONTH_ALIASES: ReadonlyArray<{ pattern: RegExp; month: number }> = [
+  { pattern: /فروردین/, month: 1 },
+  { pattern: /اردیبهشت/, month: 2 },
+  { pattern: /خرداد/, month: 3 },
+  { pattern: /تیر/, month: 4 },
+  { pattern: /مرداد/, month: 5 },
+  { pattern: /شهریور/, month: 6 },
+  { pattern: /مهر/, month: 7 },
+  { pattern: /آبان/, month: 8 },
+  { pattern: /آذر/, month: 9 },
+  { pattern: /دی/, month: 10 },
+  { pattern: /بهمن/, month: 11 },
+  { pattern: /اسفند/, month: 12 },
+];
+
+export function jalaliToGregorianDate(
+  jy: number,
+  jm: number,
+  jd: number,
+  hour = 12,
+  minute = 0
+): Date | null {
+  if (
+    !Number.isInteger(jy) ||
+    !Number.isInteger(jm) ||
+    !Number.isInteger(jd) ||
+    jy < 1300 ||
+    jy > 1550 ||
+    jm < 1 ||
+    jm > 12 ||
+    jd < 1 ||
+    jd > 31
+  ) {
+    return null;
+  }
+
+  let gy: number;
+  let jyAdj = jy;
+  if (jyAdj > 979) {
+    gy = 1600;
+    jyAdj -= 979;
+  } else {
+    gy = 621;
+  }
+
+  let days =
+    365 * jyAdj +
+    Math.floor(jyAdj / 33) * 8 +
+    Math.floor(((jyAdj % 33) + 3) / 4) +
+    78 +
+    jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+
+  gy += 400 * Math.floor(days / 146097);
+  days %= 146097;
+
+  if (days > 36524) {
+    days -= 1;
+    gy += 100 * Math.floor(days / 36524);
+    days %= 36524;
+    if (days >= 365) days += 1;
+  }
+
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+
+  let gd = days + 1;
+  const isLeap = (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0;
+  const salA = [0, 31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm = 1;
+  while (gm <= 12 && gd > salA[gm]) {
+    gd -= salA[gm];
+    gm += 1;
+  }
+
+  const hh = String(Math.min(23, Math.max(0, hour))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, minute))).padStart(2, '0');
+  const iso = `${String(gy).padStart(4, '0')}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}T${hh}:${mm}:00+03:30`;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function parseJalaliDateString(raw: string): Date | null {
+  const cleaned = toEnglishDigits(raw)
+    .replace(/[\u200e\u200f\u202a-\u202e]/g, ' ')
+    .trim();
+
+  const timeMatch = cleaned.match(/(?:^|[\sT،,])(\d{1,2}):(\d{2})(?::\d{2})?/);
+  const hour = timeMatch ? Number.parseInt(timeMatch[1], 10) : 12;
+  const minute = timeMatch ? Number.parseInt(timeMatch[2], 10) : 0;
+
+  // Numeric Jalali: 1405/09/11 or 1405-09-11 (optionally followed by time)
+  const numericMatch = cleaned.match(/^(1[34]\d{2})[/-](\d{1,2})[/-](\d{1,2})(?:\b|[\sT،,]|$)/);
+  if (numericMatch) {
+    return jalaliToGregorianDate(
+      Number.parseInt(numericMatch[1], 10),
+      Number.parseInt(numericMatch[2], 10),
+      Number.parseInt(numericMatch[3], 10),
+      hour,
+      minute
+    );
+  }
+
+  // Persian formatted Jalali: "11 آذر 1405، 14:20"
+  for (const { pattern, month } of JALALI_MONTH_ALIASES) {
+    if (!pattern.test(cleaned)) continue;
+    const yearMatch = cleaned.match(/\b(1[34]\d{2})\b/);
+    if (!yearMatch) continue;
+    const withoutYear = cleaned.replace(yearMatch[1], ' ').replace(/\d{1,2}:\d{2}(?::\d{2})?/, ' ');
+    const dayMatch = withoutYear.match(/\b(\d{1,2})\b/);
+    if (!dayMatch) continue;
+    return jalaliToGregorianDate(
+      Number.parseInt(yearMatch[1], 10),
+      month,
+      Number.parseInt(dayMatch[1], 10),
+      hour,
+      minute
+    );
+  }
+
+  return null;
+}
+
 export function resolveOrderDate(
   order: Pick<OrderRecord, 'createdAtIso' | 'createdAt' | 'updatedAt'>
 ): Date | null {
   const candidates = [order.createdAtIso, order.createdAt, order.updatedAt];
   for (const raw of candidates) {
     if (!raw || typeof raw !== 'string') continue;
-    const trimmed = toEnglishDigits(raw).trim();
-    if (!trimmed) continue;
-    // Skip obvious Jalali display strings like 1405/09/10 that JS Date cannot parse as Gregorian
-    if (/^1[34]\d{2}[/-]\d{1,2}[/-]\d{1,2}/.test(trimmed)) {
+    const trimmed = toEnglishDigits(raw)
+      .replace(/[\u200e\u200f\u202a-\u202e]/g, ' ')
+      .trim();
+    if (!trimmed || trimmed === '—' || trimmed === '-') continue;
+
+    // Handle Jalali numeric or Persian-month dates cleanly instead of passing them to Date()
+    if (/^1[34]\d{2}[/-]\d{1,2}[/-]\d{1,2}/.test(trimmed) || JALALI_MONTH_ALIASES.some((m) => m.pattern.test(trimmed))) {
+      const jalaliDt = parseJalaliDateString(trimmed);
+      if (jalaliDt) return jalaliDt;
       continue;
     }
+
     const dt = new Date(trimmed);
     if (!Number.isNaN(dt.getTime())) {
       return dt;
@@ -257,39 +391,21 @@ function parseAnchorEndDate(dateTo?: string, fallback: Date = new Date()): Date 
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
 }
 
-export function buildRevenueSeriesFromOrders(
-  orders: OrderRecord[],
+interface DatedOrderEntry {
+  order: OrderRecord;
+  dt: Date;
+  gKey: string;
+  jalali: JalaliParts;
+  amount: number;
+}
+
+function buildBucketsForAnchor(
+  datedOrders: DatedOrderEntry[],
   granularity: DashboardGranularity,
-  options?: {
-    dateFrom?: string;
-    dateTo?: string;
-    now?: Date;
-  }
+  endDate: Date,
+  dateFrom: string,
+  dateTo: string
 ): RevenueSeriesPoint[] {
-  const now = options?.now ?? new Date();
-  const dateFrom = options?.dateFrom?.trim() || '';
-  const dateTo = options?.dateTo?.trim() || '';
-
-  const datedOrders = orders
-    .filter((order) => isRevenueEligibleOrder(order))
-    .map((order) => {
-      const dt = resolveOrderDate(order);
-      if (!dt) return null;
-      const gKey = getTehranGregorianDateKey(dt);
-      if (dateFrom && gKey < dateFrom) return null;
-      if (dateTo && gKey > dateTo) return null;
-      return {
-        order,
-        dt,
-        gKey,
-        jalali: getTehranJalaliParts(dt),
-        amount: getSafeOrderAmount(order),
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
-
-  const endDate = parseAnchorEndDate(dateTo, now);
-
   if (granularity === 'daily') {
     let dayCount = 14;
     if (dateFrom && dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom) && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
@@ -390,7 +506,7 @@ export function buildRevenueSeriesFromOrders(
   const endJalaliYear = getTehranJalaliParts(endDate).year;
   let minYear = endJalaliYear - 2;
   for (const item of datedOrders) {
-    if (item.jalali.year < minYear && item.jalali.year >= endJalaliYear - 5) {
+    if (item.jalali.year < minYear && item.jalali.year >= endJalaliYear - 10) {
       minYear = item.jalali.year;
     }
   }
@@ -417,6 +533,61 @@ export function buildRevenueSeriesFromOrders(
   return yearKeys.map((y) => yearBuckets.get(y)!);
 }
 
+export function buildRevenueSeriesFromOrders(
+  orders: OrderRecord[],
+  granularity: DashboardGranularity,
+  options?: {
+    dateFrom?: string;
+    dateTo?: string;
+    now?: Date;
+  }
+): RevenueSeriesPoint[] {
+  const now = options?.now ?? new Date();
+  const dateFrom = options?.dateFrom?.trim() || '';
+  const dateTo = options?.dateTo?.trim() || '';
+
+  const datedOrders = orders
+    .filter((order) => isRevenueEligibleOrder(order))
+    .map((order): DatedOrderEntry | null => {
+      const dt = resolveOrderDate(order);
+      if (!dt) return null;
+      const gKey = getTehranGregorianDateKey(dt);
+      if (dateFrom && gKey < dateFrom) return null;
+      if (dateTo && gKey > dateTo) return null;
+      return {
+        order,
+        dt,
+        gKey,
+        jalali: getTehranJalaliParts(dt),
+        amount: getSafeOrderAmount(order),
+      };
+    })
+    .filter((item): item is DatedOrderEntry => item !== null);
+
+  const endDate = parseAnchorEndDate(dateTo, now);
+  const series = buildBucketsForAnchor(datedOrders, granularity, endDate, dateFrom, dateTo);
+
+  // If no explicit date range was requested and the current window has zero orders
+  // even though dated orders exist (e.g. orders from an earlier month/year),
+  // anchor the window to the most recent eligible order so the chart reflects real sales.
+  if (
+    !dateFrom &&
+    !dateTo &&
+    datedOrders.length > 0 &&
+    series.every((pt) => pt.revenue === 0 && pt.ordersCount === 0)
+  ) {
+    let latestDt = datedOrders[0].dt;
+    for (const item of datedOrders) {
+      if (item.dt.getTime() > latestDt.getTime()) {
+        latestDt = item.dt;
+      }
+    }
+    return buildBucketsForAnchor(datedOrders, granularity, latestDt, '', '');
+  }
+
+  return series;
+}
+
 export function areRevenueSeriesEqual(
   a: RevenueSeriesPoint[] | undefined | null,
   b: RevenueSeriesPoint[] | undefined | null
@@ -432,6 +603,34 @@ export function areRevenueSeriesEqual(
       return false;
     }
   }
+  return true;
+}
+
+function doesSeriesMatchGranularity(
+  series: RevenueSeriesPoint[],
+  granularity: DashboardGranularity
+): boolean {
+  if (granularity === 'daily' || series.length === 0) return true;
+  const labels = series.map((pt) => toEnglishDigits(pt.label || '').trim());
+
+  if (granularity === 'weekly') {
+    return labels.some(
+      (lbl) => lbl.includes('تا') || lbl.includes('هفته') || lbl.includes('–') || /\d+\s*-\s*\d+/.test(lbl)
+    );
+  }
+
+  if (granularity === 'monthly') {
+    // Reject obvious daily labels like "10 آذر" or "1405/09/10"
+    const looksDaily = labels.every(
+      (lbl) => /^\d{1,2}\s+/.test(lbl) || /^\d{4}[/-]\d{1,2}[/-]\d{1,2}/.test(lbl)
+    );
+    return !looksDaily;
+  }
+
+  if (granularity === 'annual') {
+    return labels.some((lbl) => /^(1[34]\d{2}|20\d{2})$/.test(lbl));
+  }
+
   return true;
 }
 
@@ -451,16 +650,20 @@ export function resolveDashboardSeries(params: {
   if (safeServer.length > 0) {
     if (
       hasOrders &&
-      Array.isArray(params.dailyBaselineSeries) &&
-      params.dailyBaselineSeries.length > 0 &&
-      (params.granularity !== 'daily' || hasDateFilter) &&
-      areRevenueSeriesEqual(safeServer, params.dailyBaselineSeries)
+      ((Array.isArray(params.dailyBaselineSeries) &&
+        params.dailyBaselineSeries.length > 0 &&
+        (params.granularity !== 'daily' || hasDateFilter) &&
+        areRevenueSeriesEqual(safeServer, params.dailyBaselineSeries)) ||
+        (params.granularity !== 'daily' && !doesSeriesMatchGranularity(safeServer, params.granularity)))
     ) {
-      return buildRevenueSeriesFromOrders(params.orders, params.granularity, {
+      const computed = buildRevenueSeriesFromOrders(params.orders, params.granularity, {
         dateFrom: params.dateFrom,
         dateTo: params.dateTo,
         now: params.now,
       });
+      if (computed.some((p) => p.revenue > 0 || p.ordersCount > 0)) {
+        return computed;
+      }
     }
 
     if (hasOrders) {
@@ -468,12 +671,8 @@ export function resolveDashboardSeries(params: {
         (sum, p) => sum + (Number.isFinite(p.revenue) ? Math.max(0, p.revenue) : 0),
         0
       );
-      const serverOrdersSum = safeServer.reduce(
-        (sum, p) => sum + (Number.isFinite(p.ordersCount) ? Math.max(0, p.ordersCount) : 0),
-        0
-      );
 
-      if (serverRevenueSum === 0 && serverOrdersSum === 0) {
+      if (serverRevenueSum === 0) {
         const computed = buildRevenueSeriesFromOrders(params.orders, params.granularity, {
           dateFrom: params.dateFrom,
           dateTo: params.dateTo,
@@ -518,13 +717,13 @@ export function resolveStatusBreakdown(
     ? serverBreakdown
         .filter((item) => Boolean(item && item.status))
         .map((item) => ({
-          status: item.status,
+          status: String(item.status).trim().toLowerCase() as OrderStatus,
           count: Number.isFinite(item.count) ? Math.max(0, Math.round(item.count)) : 0,
         }))
     : [];
 
   const serverTotal = safeServer.reduce((sum, item) => sum + item.count, 0);
-  if (safeServer.length > 0 && serverTotal > 0) {
+  if (safeServer.length > 0 && serverTotal > 0 && orders.length <= serverTotal) {
     return safeServer;
   }
 
@@ -532,7 +731,8 @@ export function resolveStatusBreakdown(
     const counts = new Map<OrderStatus, number>();
     for (const order of orders) {
       if (!order?.status) continue;
-      counts.set(order.status, (counts.get(order.status) ?? 0) + 1);
+      const st = String(order.status).trim().toLowerCase() as OrderStatus;
+      counts.set(st, (counts.get(st) ?? 0) + 1);
     }
 
     const result: OrderStatusBreakdown[] = [];

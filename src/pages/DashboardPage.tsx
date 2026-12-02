@@ -162,6 +162,17 @@ export function DashboardPage() {
     [data?.revenueSeries, dailyBaselineSeries, effectiveOrders, granularity, dateFrom, dateTo]
   );
 
+  const statusRevenueMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const order of effectiveOrders) {
+      if (!order?.status) continue;
+      const st = String(order.status).trim().toLowerCase();
+      const amount = Number.isFinite(order.totalAmount) ? Math.max(0, Math.round(order.totalAmount)) : 0;
+      map.set(st, (map.get(st) ?? 0) + amount);
+    }
+    return map;
+  }, [effectiveOrders]);
+
   const handleExportRecentOrders = () => {
     const safeOrders = Array.isArray(data?.recentOrders) ? data.recentOrders : [];
     if (safeOrders.length === 0) return;
@@ -217,10 +228,11 @@ export function DashboardPage() {
   const safeTopSelling = Array.isArray(data.topSellingProducts) ? data.topSellingProducts : [];
   const safeRecentActivities = Array.isArray(data.recentActivities) ? data.recentActivities : [];
 
-  const totalStatusCount = Math.max(
-    1,
-    safeStatusBreakdown.reduce((sum, item) => sum + (Number.isFinite(item?.count) ? item.count : 0), 0)
+  const rawStatusTotal = safeStatusBreakdown.reduce(
+    (sum, item) => sum + (Number.isFinite(item?.count) ? Math.max(0, item.count) : 0),
+    0
   );
+  const totalStatusCount = Math.max(1, rawStatusTotal);
 
   const statusColorBar: Record<OrderStatus, string> = {
     pending_payment: 'bg-[#d97706]',
@@ -471,33 +483,56 @@ export function DashboardPage() {
             onGranularityChange={setGranularity}
           />
 
-          {safeStatusBreakdown.length > 0 && (
-            <div className="pt-4 border-t border-black/[0.08] grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {safeStatusBreakdown.map((item) => {
-                const countVal = Number.isFinite(item?.count) ? item.count : 0;
-                const pct = Math.round((countVal / totalStatusCount) * 100);
-                const statusLabel =
-                  ORDER_STATUS_LABELS[item.status] || String(item.status || 'نامشخص');
-                const barClass = statusColorBar[item.status] || 'bg-[#7c818c]';
-                return (
-                  <div key={String(item.status)} className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#52565e]">{statusLabel}</span>
-                      <span className="font-semibold text-[#111315] tabular-nums-fa">
-                        {formatPersianNumber(countVal)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-[#f1f2f4] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${barClass}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="pt-4 border-t border-black/[0.08] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[#111315]">
+                ترکیب وضعیت سفارش‌ها
+              </h3>
+              <span className="text-[11px] text-[#52565e] tabular-nums-fa">
+                مجموع: {formatPersianNumber(rawStatusTotal)} سفارش
+              </span>
             </div>
-          )}
+
+            {safeStatusBreakdown.length === 0 ? (
+              <p className="text-xs text-[#7c818c]">
+                اطلاعات ترکیب وضعیت سفارش‌ها در دسترس نیست
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {safeStatusBreakdown.map((item) => {
+                  const countVal = Number.isFinite(item?.count) ? Math.max(0, item.count) : 0;
+                  const pct = Math.round((countVal / totalStatusCount) * 100);
+                  const normalizedStatus = String(item.status || '').trim().toLowerCase() as OrderStatus;
+                  const statusLabel =
+                    ORDER_STATUS_LABELS[normalizedStatus] || String(item.status || 'نامشخص');
+                  const barClass = statusColorBar[normalizedStatus] || 'bg-[#7c818c]';
+                  const statusRev = statusRevenueMap.get(normalizedStatus) ?? 0;
+
+                  return (
+                    <div key={String(item.status)} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-1 text-xs">
+                        <span className="text-[#52565e] truncate">{statusLabel}</span>
+                        <span className="font-semibold text-[#111315] tabular-nums-fa shrink-0">
+                          {formatPersianNumber(countVal)} ({formatPersianNumber(pct)}٪)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[#f1f2f4] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${barClass}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      {statusRev > 0 && (
+                        <p className="text-[11px] text-[#7c818c] tabular-nums-fa">
+                          {formatToman(statusRev)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </Card>
 
         <Card padding="lg" className="space-y-4">

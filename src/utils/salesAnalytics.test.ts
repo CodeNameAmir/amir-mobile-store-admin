@@ -8,6 +8,7 @@ import {
   isRevenueEligibleOrder,
   mergeServerAndOrderPeriodicMetrics,
   resolveDashboardSeries,
+  resolveOrderDate,
   resolveStatusBreakdown,
 } from './salesAnalytics';
 
@@ -231,4 +232,95 @@ test('resolveStatusBreakdown falls back to computing status counts from orders w
     resolveStatusBreakdown([{ status: 'shipped', count: 5 }], orders),
     [{ status: 'shipped', count: 5 }]
   );
+
+  // When serverBreakdown is incomplete (orders.length > serverTotal), recompute from orders
+  assert.deepEqual(
+    resolveStatusBreakdown([{ status: ' Paid ', count: 1 } as unknown as { status: 'paid'; count: number }], orders),
+    [
+      { status: 'paid', count: 2 },
+      { status: 'delivered', count: 1 },
+      { status: 'cancelled', count: 1 },
+    ]
+  );
 });
+
+test('resolveOrderDate parses numeric Jalali and Persian month-name dates without createdAtIso', () => {
+  const numericJalali = resolveOrderDate({
+    createdAt: '۱۴۰۵/۰۹/۱۰، ۱۴:۳۰',
+  });
+  assert.ok(numericJalali);
+  assert.deepEqual(getTehranJalaliParts(numericJalali), { year: 1405, month: 9, day: 10 });
+
+  const namedJalali = resolveOrderDate({
+    createdAt: '۱۱ آذر ۱۴۰۵،\u200f ۱۴:۲۰',
+  });
+  assert.ok(namedJalali);
+  assert.deepEqual(getTehranJalaliParts(namedJalali), { year: 1405, month: 9, day: 11 });
+});
+
+test('buildRevenueSeriesFromOrders auto-anchors to latest order when recent window is empty', () => {
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const olderOrders = [
+    makeOrder({
+      orderCode: 'OLD-1',
+      totalAmount: 45_000_000,
+      createdAt: '۱۱ مهر ۱۴۰۴، ۱۴:۰۰',
+      createdAtIso: undefined,
+    }),
+  ];
+
+  const daily = buildRevenueSeriesFromOrders(olderOrders, 'daily', { now });
+  assert.equal(daily.length, 14);
+  assert.equal(daily.reduce((s, p) => s + p.revenue, 0), 45_000_000);
+
+  const weekly = buildRevenueSeriesFromOrders(olderOrders, 'weekly', { now });
+  assert.equal(weekly.length, 8);
+  assert.equal(weekly.reduce((s, p) => s + p.revenue, 0), 45_000_000);
+
+  const monthly = buildRevenueSeriesFromOrders(olderOrders, 'monthly', { now });
+  assert.equal(monthly.length, 12);
+  assert.equal(monthly.reduce((s, p) => s + p.revenue, 0), 45_000_000);
+
+  const annual = buildRevenueSeriesFromOrders(olderOrders, 'annual', { now });
+  assert.equal(annual.reduce((s, p) => s + p.revenue, 0), 45_000_000);
+});
+
+test('resolveDashboardSeries replaces zero-revenue server points and daily-shaped monthly responses without baseline', () => {
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const orders = [
+    makeOrder({
+      orderCode: 'O-1',
+      totalAmount: 18_000_000,
+      createdAtIso: now.toISOString(),
+    }),
+  ];
+
+  // Server returned ordersCount > 0 but revenue = 0
+  const zeroRevSeries: RevenueSeriesPoint[] = [
+    { label: '۱۰ آذر', revenue: 0, ordersCount: 2 },
+  ];
+  const fixedDaily = resolveDashboardSeries({
+    serverSeries: zeroRevSeries,
+    orders,
+    granularity: 'daily',
+    now,
+  });
+  assert.equal(fixedDaily.length, 14);
+  assert.equal(fixedDaily[13].revenue, 18_000_000);
+
+  // Server returned daily-shaped labels for monthly granularity with no dailyBaselineSeries
+  const dailyShapedForMonthly: RevenueSeriesPoint[] = [
+    { label: '۹ آذر', revenue: 5_000_000, ordersCount: 1 },
+    { label: '۱۰ آذر', revenue: 7_000_000, ordersCount: 1 },
+  ];
+  const fixedMonthly = resolveDashboardSeries({
+    serverSeries: dailyShapedForMonthly,
+    dailyBaselineSeries: [],
+    orders,
+    granularity: 'monthly',
+    now,
+  });
+  assert.equal(fixedMonthly.length, 12);
+  assert.equal(fixedMonthly[11].revenue, 18_000_000);
+});
+

@@ -719,4 +719,28 @@ test('Phase 5 normalizers parse targeted/first-purchase coupons, back-in-stock s
   assert.deepEqual(dashAliases.statusBreakdown, [{ status: 'paid', count: 2 }]);
 });
 
+test('Parsers normalize Persian numerals with separators and alternative dashboard/order keys', () => {
+  const persianDigitOrder = normalizeOrder({
+    order_code: 'AMIR-5500',
+    status: ' Paid ',
+    payable_amount: '۱۲٬۵۰۰٬۰۰۰',
+    paid_at: '2026-12-01T09:00:00Z',
+  });
+  assert.equal(persianDigitOrder.status, 'paid');
+  assert.equal(persianDigitOrder.totalAmount, 12_500_000);
+  assert.equal(persianDigitOrder.createdAtIso, '2026-12-01T09:00:00Z');
+
+  const altDash = parseDashboardResponse({
+    metrics: { total_products: 1, total_orders: 2, confirmed_revenue: '۴۰,۰۰۰,۰۰۰' },
+    sales_series: [{ month: 'آذر ۱۴۰۵', confirmed_revenue: '۴۰٬۰۰۰٬۰۰۰', orders_count: '۲' }],
+    order_status_breakdown: [{ key: 'delivered', total: '۲' }],
+  });
+  assert.equal(altDash.metrics.confirmedRevenue, 40_000_000);
+  assert.equal(altDash.revenueSeries[0].label, 'آذر ۱۴۰۵');
+  assert.equal(altDash.revenueSeries[0].revenue, 40_000_000);
+  assert.equal(altDash.revenueSeries[0].ordersCount, 2);
+  assert.deepEqual(altDash.statusBreakdown, [{ status: 'delivered', count: 2 }]);
+});
+
+
 

@@ -80,7 +80,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function toFiniteNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
+    const normalized = value
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[,٬_\s]/g, '')
+      .trim();
+    if (!normalized) return fallback;
+    const parsed = Number(normalized);
     if (Number.isFinite(parsed)) return parsed;
   }
   return fallback;
@@ -789,8 +795,17 @@ export function normalizeOrder(raw: unknown): OrderRecord {
     productDiscount: toFiniteNumber(row.productDiscount ?? row.discount_total, 0),
     couponDiscount: toFiniteNumber(row.couponDiscount ?? row.coupon_discount, 0),
     shippingCost: toFiniteNumber(row.shippingCost ?? row.shipping_cost, 0),
-    totalAmount: toFiniteNumber(row.totalAmount ?? row.total_amount, 0),
-    status: toStringSafe(row.status, 'preparing') as OrderStatus,
+    totalAmount: toFiniteNumber(
+      row.totalAmount ??
+        row.total_amount ??
+        row.finalAmount ??
+        row.final_amount ??
+        row.payableAmount ??
+        row.payable_amount ??
+        row.amount,
+      0
+    ),
+    status: toStringSafe(row.status, 'preparing').trim().toLowerCase() as OrderStatus,
     paymentStatus: normalizeOrderPaymentStatus(row.paymentStatus ?? row.payment_status),
     trackingCode: toOptionalString(row.trackingCode ?? row.tracking_code ?? row.postalTrackingCode ?? row.postal_tracking_code),
     statusHistory: normalizeOrderStatusHistory(
@@ -811,17 +826,18 @@ export function normalizeOrder(raw: unknown): OrderRecord {
         ? toStringSafe(row.admin_note)
         : undefined,
     items: rawItems.map((item, idx) => normalizeOrderItem(item, idx)),
-    createdAt: toStringSafe(row.createdAt ?? row.created_at, '—'),
-    createdAtIso: row.createdAtIso
-      ? toStringSafe(row.createdAtIso)
-      : row.created_at
-        ? toStringSafe(row.created_at)
-        : undefined,
-    updatedAt: row.updatedAt
-      ? toStringSafe(row.updatedAt)
-      : row.updated_at
-        ? toStringSafe(row.updated_at)
-        : undefined,
+    createdAt: toStringSafe(row.createdAt ?? row.created_at ?? row.orderDate ?? row.order_date, '—'),
+    createdAtIso: toOptionalString(
+      row.createdAtIso ??
+        row.created_at_iso ??
+        row.createdAtISO ??
+        row.created_at ??
+        row.paidAt ??
+        row.paid_at ??
+        row.orderDate ??
+        row.order_date
+    ) ?? undefined,
+    updatedAt: toOptionalString(row.updatedAt ?? row.updated_at) ?? undefined,
   };
 }
 
@@ -1511,7 +1527,18 @@ function normalizeRevenueSeries(raw: unknown): RevenueSeriesPoint[] {
     .map((point) => {
       if (!isRecord(point)) return null;
       return {
-        label: toStringSafe(point.label ?? point.date ?? point.day ?? point.period, '—'),
+        label: toStringSafe(
+          point.label ??
+            point.date ??
+            point.day ??
+            point.period ??
+            point.month ??
+            point.year ??
+            point.week ??
+            point.name ??
+            point.title,
+          '—'
+        ),
         revenue: toFiniteNumber(
           point.revenue ??
             point.total ??
@@ -1519,6 +1546,10 @@ function normalizeRevenueSeries(raw: unknown): RevenueSeriesPoint[] {
             point.sales ??
             point.totalRevenue ??
             point.total_revenue ??
+            point.confirmedRevenue ??
+            point.confirmed_revenue ??
+            point.totalAmount ??
+            point.total_amount ??
             point.value,
           0
         ),
@@ -1538,11 +1569,19 @@ function normalizeStatusBreakdown(raw: unknown): OrderStatusBreakdown[] {
     return raw
       .map((item) => {
         if (!isRecord(item)) return null;
-        const st = toStringSafe(item.status, '').trim().toLowerCase();
+        const st = toStringSafe(item.status ?? item.key ?? item.name, '').trim().toLowerCase();
         if (!st) return null;
         return {
           status: st as OrderStatus,
-          count: Math.max(0, Math.floor(toFiniteNumber(item.count, 0))),
+          count: Math.max(
+            0,
+            Math.floor(
+              toFiniteNumber(
+                item.count ?? item.total ?? item.ordersCount ?? item.orders_count ?? item.value,
+                0
+              )
+            )
+          ),
         };
       })
       .filter((item): item is OrderStatusBreakdown => item !== null);
@@ -1707,9 +1746,22 @@ export function parseDashboardResponse(raw: unknown): DashboardData {
     ...(avgOrderValueRaw !== null ? { averageOrderValue: Math.max(0, avgOrderValueRaw) } : {}),
   };
 
-  const rawSeries = source.revenueSeries ?? source.revenue_series;
+  const rawSeries =
+    source.revenueSeries ??
+    source.revenue_series ??
+    source.salesSeries ??
+    source.sales_series ??
+    source.chartData ??
+    source.chart_data;
   const rawBreakdown =
-    source.statusBreakdown ?? source.status_breakdown ?? source.ordersByStatus ?? source.orders_by_status;
+    source.statusBreakdown ??
+    source.status_breakdown ??
+    source.ordersByStatus ??
+    source.orders_by_status ??
+    source.orderStatusBreakdown ??
+    source.order_status_breakdown ??
+    source.statusCounts ??
+    source.status_counts;
   const rawLowStock = source.lowStockProducts ?? source.low_stock_products;
   const rawRecentOrders = source.recentOrders ?? source.recent_orders;
   const rawTopSelling = source.topSellingProducts ?? source.top_selling_products;

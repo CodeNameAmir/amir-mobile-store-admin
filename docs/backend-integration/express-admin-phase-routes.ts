@@ -782,7 +782,12 @@ export function createAdminPhaseRouter(deps: {
 
       const { data, error } = await supabase.from('product_questions').select('*');
       if (error) {
-        if (error.code === '42P01' || error.code === 'PGRST205') {
+        if (
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          error.code === '42703' ||
+          error.code === 'PGRST204'
+        ) {
           res.json({ items: [], total: 0, page, pageSize, totalPages: 1 });
           return;
         }
