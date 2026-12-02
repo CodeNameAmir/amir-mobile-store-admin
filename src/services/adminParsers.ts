@@ -532,7 +532,7 @@ export function normalizeBrand(raw: unknown, idx = 0): BrandItem {
     name: toStringSafe(row.name ?? row.nameEn ?? row.name_en, ''),
     labelFa: toStringSafe(row.labelFa ?? row.label_fa ?? row.nameFa ?? row.name_fa, ''),
     slug: toStringSafe(row.slug ?? id, ''),
-    logoUrl: toStringSafe(row.logoUrl ?? row.logo_url ?? row.image, ''),
+    logoUrl: toStringSafe(row.logoUrl ?? row.logo_url ?? row.logo ?? row.image ?? row.imageUrl ?? row.image_url, ''),
     websiteUrl: toStringSafe(row.websiteUrl ?? row.website_url, ''),
     sortOrder: Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1)),
     isFeatured: toBooleanSafe(row.isFeatured ?? row.is_featured, false),
