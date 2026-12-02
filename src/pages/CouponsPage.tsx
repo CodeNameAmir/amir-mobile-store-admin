@@ -422,12 +422,29 @@ export function CouponsPage() {
         subject: emailSubject.trim(),
         message: emailMessage.trim(),
       });
+      const failedCount = res.failedCount ?? 0;
+      if (res.sentCount === 0) {
+        const fallbackDetail =
+          failedCount > 0
+            ? 'سرویس ارسال ایمیل (Resend) ارسال را رد کرد. فرستنده ایمیل (EMAIL_FROM / RESEND_FROM) و کلید RESEND_API_KEY را در سرور بررسی کنید.'
+            : 'هیچ ایمیل معتبری برای ارسال یافت نشد.';
+        setEmailError(
+          res.message && !res.message.includes('0 مخاطب') ? res.message : fallbackDetail
+        );
+        return;
+      }
+
       pushToast({
-        tone: 'success',
-        title: 'ارسال ایمیل کد تخفیف انجام شد',
+        tone: failedCount > 0 ? 'warning' : 'success',
+        title:
+          failedCount > 0
+            ? 'ارسال ایمیل با خطای جزئی انجام شد'
+            : 'ارسال ایمیل کد تخفیف انجام شد',
         description:
           res.message ||
-          `کد ${emailModalCoupon.code} برای ${toPersianDigits(res.sentCount)} گیرنده ارسال شد.`,
+          `کد ${emailModalCoupon.code} برای ${toPersianDigits(res.sentCount)} گیرنده ارسال شد${
+            failedCount > 0 ? ` (${toPersianDigits(failedCount)} مورد ناموفق)` : ''
+          }.`,
       });
       setEmailModalCoupon(null);
     } catch (err) {

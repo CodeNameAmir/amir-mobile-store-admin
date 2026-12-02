@@ -23,6 +23,19 @@ export function apiNotFoundJsonHandler(_req: Request, res: Response): void {
 
 export function createAdminPhaseRouter(deps: {
   supabase: SupabaseClient;
+  sendEmail?: (params: {
+    to: string;
+    subject: string;
+    html: string;
+    text?: string;
+    idempotencyKey?: string;
+    tags?: Array<{ name: string; value: string }>;
+  }) => Promise<{
+    sent?: boolean;
+    delivered?: boolean;
+    provider?: string;
+    errorMessage?: string;
+  }>;
   writeAuditLog?: (params: {
     adminId?: string;
     adminEmail?: string;
@@ -34,6 +47,21 @@ export function createAdminPhaseRouter(deps: {
 }): Router {
   const router = express.Router();
   const { supabase } = deps;
+
+  const escapeHtml = (raw: string): string =>
+    raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const wrapRtlEmailHtml = (subject: string, bodyText: string): string => {
+    const paragraphs = bodyText
+      .split(/\n{2,}/)
+      .map((p) => `<p style="margin:0 0 12px;line-height:1.8">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`)
+      .join('');
+    return `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#f8fafc;padding:24px;color:#111827"><div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px"><h2 style="margin:0 0 16px;font-size:16px;color:#0f49bd">${escapeHtml(subject)}</h2><div style="font-size:14px;color:#374151">${paragraphs}</div><hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0"/><p style="margin:0;font-size:12px;color:#6b7280">فروشگاه موبایل امیر</p></div></div>`;
+  };
 
   const logAction = async (
     req: AuthenticatedRequest,
@@ -68,39 +96,83 @@ export function createAdminPhaseRouter(deps: {
   };
 
   // =========================================================================
-  // Email Dispatch Helper (Resend API with sandbox fallback)
+  // Email Dispatch Helper (Uses injected server sendEmail or Resend API)
   // =========================================================================
   const sendTransactionalEmail = async (params: {
     to: string;
     subject: string;
     text: string;
     html?: string;
-  }): Promise<{ delivered: boolean; provider: string }> => {
+    idempotencyKey?: string;
+    category?: string;
+  }): Promise<{ delivered: boolean; provider: string; errorMessage?: string }> => {
+    const html = params.html || wrapRtlEmailHtml(params.subject, params.text);
+
+    if (deps.sendEmail) {
+      const res = await deps.sendEmail({
+        to: params.to,
+        subject: params.subject,
+        html,
+        text: params.text,
+        ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+        ...(params.category ? { tags: [{ name: 'category', value: params.category }] } : {}),
+      });
+      const ok = Boolean(res?.delivered ?? res?.sent);
+      return {
+        delivered: ok,
+        provider: res?.provider || (ok ? 'resend' : 'resend-error'),
+        errorMessage: res?.errorMessage,
+      };
+    }
+
     const apiKey = String(process.env.RESEND_API_KEY || '').trim();
     if (!apiKey) {
       return { delivered: false, provider: 'sandbox-preview' };
     }
     const from = String(
-      process.env.EMAIL_FROM || 'Amir Mobile Store <noreply@codenameamir.ir>'
+      process.env.EMAIL_FROM ||
+        process.env.RESEND_FROM ||
+        process.env.RESEND_FROM_EMAIL ||
+        process.env.MAIL_FROM ||
+        process.env.SMTP_FROM ||
+        'Amir Mobile Store <noreply@codenameamir.ir>'
     ).trim();
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from,
-        to: [params.to],
-        subject: params.subject,
-        text: params.text,
-        ...(params.html ? { html: params.html } : {}),
-      }),
-    });
-    if (!resp.ok) {
-      return { delivered: false, provider: 'resend-error' };
+
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html,
+        }),
+      });
+      if (!resp.ok) {
+        const errPayload = await resp.json().catch(() => ({})) as Record<string, unknown>;
+        const errMessage =
+          (typeof errPayload?.message === 'string' && errPayload.message) ||
+          (typeof errPayload?.error === 'string' && errPayload.error) ||
+          `HTTP ${resp.status}`;
+        console.error('[express-admin-phase-routes] Resend email error:', {
+          status: resp.status,
+          from,
+          to: params.to,
+          errMessage,
+        });
+        return { delivered: false, provider: 'resend-error', errorMessage: errMessage };
+      }
+      return { delivered: true, provider: 'resend' };
+    } catch (err) {
+      const errMessage = err instanceof Error ? err.message : 'Network error calling Resend';
+      console.error('[express-admin-phase-routes] Resend fetch failed:', errMessage);
+      return { delivered: false, provider: 'resend-error', errorMessage: errMessage };
     }
-    return { delivered: true, provider: 'resend' };
   };
 
   const normalizeAllowedUserIds = (raw: unknown): string[] => {
@@ -307,9 +379,10 @@ export function createAdminPhaseRouter(deps: {
         const { data: users } = await supabase
           .from('app_users')
           .select('email, is_blocked')
-          .eq('is_blocked', false)
           .limit(500);
-        for (const u of users || []) addValidEmail(u.email);
+        for (const u of users || []) {
+          if (u.is_blocked !== true) addValidEmail(u.email);
+        }
       } else if (mode === 'newsletter') {
         const { data: subs } = await supabase
           .from('newsletter_subscribers')
@@ -331,18 +404,26 @@ export function createAdminPhaseRouter(deps: {
       let sentCount = 0;
       let failedCount = 0;
       let provider = 'sandbox-preview';
+      let lastError: string | undefined;
 
-      for (const to of recipients) {
+      for (let i = 0; i < recipients.length; i += 1) {
+        if (i > 0 && recipients.length > 1) {
+          await new Promise((r) => setTimeout(r, 550));
+        }
+        const to = recipients[i];
         const result = await sendTransactionalEmail({
           to,
           subject,
           text: `${message}\n\nکد تخفیف شما: ${code}`,
+          idempotencyKey: `coupon-${code}-${Date.now()}-${i}`,
+          category: 'coupon_campaign',
         });
         provider = result.provider;
         if (result.delivered || result.provider === 'sandbox-preview') {
           sentCount += 1;
         } else {
           failedCount += 1;
+          if (result.errorMessage) lastError = result.errorMessage;
         }
       }
 
@@ -351,7 +432,20 @@ export function createAdminPhaseRouter(deps: {
         sentCount,
         failedCount,
         provider,
+        ...(lastError ? { lastError } : {}),
       });
+
+      if (sentCount === 0 && failedCount > 0) {
+        res.status(502).json({
+          error: lastError
+            ? `خطا در ارسال ایمیل از طریق سرویس ایمیل: ${lastError}`
+            : 'ارسال ایمیل از طریق سرویس Resend ناموفق بود. تنظیمات فرستنده و RESEND_API_KEY را در سرور بررسی کنید.',
+          sentCount,
+          failedCount,
+          provider,
+        });
+        return;
+      }
 
       res.json({
         sentCount,
@@ -361,7 +455,9 @@ export function createAdminPhaseRouter(deps: {
         message:
           provider === 'sandbox-preview'
             ? `پیش‌نویس ارسال برای ${sentCount} مخاطب ثبت شد (برای ارسال واقعی RESEND_API_KEY را در سرور تنظیم کنید).`
-            : `کد تخفیف با موفقیت برای ${sentCount} مخاطب ایمیل شد.`,
+            : `کد تخفیف با موفقیت برای ${sentCount} مخاطب ایمیل شد${
+                failedCount > 0 ? ` (${failedCount} مورد ناموفق)` : ''
+              }.`,
       });
     } catch (err) {
       next(err);
@@ -1922,9 +2018,14 @@ export function createAdminPhaseRouter(deps: {
 
       let notifiedCount = 0;
       let failedCount = 0;
+      let lastError: string | undefined;
       const notifiedIds: string[] = [];
 
-      for (const row of eligible) {
+      for (let i = 0; i < eligible.length; i += 1) {
+        const row = eligible[i];
+        if (i > 0 && eligible.length > 1) {
+          await new Promise((r) => setTimeout(r, 550));
+        }
         const prod = prodMap.get(String(row.product_id || ''));
         const productName = String(prod?.name_fa || row.product_id || 'محصول');
         if (row.email) {
@@ -1932,9 +2033,12 @@ export function createAdminPhaseRouter(deps: {
             to: String(row.email),
             subject: `موجود شدن «${productName}» در فروشگاه موبایل امیر`,
             text: `${customMessage}\n\nمحصول: ${productName}`,
+            idempotencyKey: `stock-notify-${String(row.id)}-${Date.now()}`,
+            category: 'back_in_stock',
           });
           if (!emailRes.delivered && emailRes.provider !== 'sandbox-preview') {
             failedCount += 1;
+            if (emailRes.errorMessage) lastError = emailRes.errorMessage;
             continue;
           }
         }
@@ -1954,14 +2058,28 @@ export function createAdminPhaseRouter(deps: {
         notifiedCount,
         failedCount,
         productId: productId || null,
+        ...(lastError ? { lastError } : {}),
       });
+
+      if (notifiedCount === 0 && failedCount > 0) {
+        res.status(502).json({
+          error: lastError
+            ? `ارسال اطلاع‌رسانی ایمیلی ناموفق بود: ${lastError}`
+            : 'ارسال اطلاع‌رسانی ایمیلی از طریق Resend ناموفق بود.',
+          notifiedCount,
+          failedCount,
+        });
+        return;
+      }
 
       res.json({
         notifiedCount,
         failedCount,
         message:
           notifiedCount > 0
-            ? `اطلاع‌رسانی برای ${notifiedCount} درخواست با موفقیت انجام شد.`
+            ? `اطلاع‌رسانی برای ${notifiedCount} درخواست با موفقیت انجام شد${
+                failedCount > 0 ? ` (${failedCount} مورد ناموفق)` : ''
+              }.`
             : 'درخواست دارای موجودی برای اطلاع‌رسانی یافت نشد.',
       });
     } catch (err) {
