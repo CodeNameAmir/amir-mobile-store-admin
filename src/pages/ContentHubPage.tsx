@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   FileText,
+  Globe,
   HelpCircle,
   Image as ImageIcon,
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -85,12 +87,15 @@ export function ContentHubPage() {
     excerptFa: '',
     contentFa: '',
     coverImage: '',
+    coverImageAlt: '',
     categoryFa: 'بررسی تخصصی',
     status: 'draft',
     seoTitle: '',
     seoDescription: '',
+    canonicalUrl: '',
   });
   const [savingPost, setSavingPost] = useState(false);
+  const [generatingPostSeo, setGeneratingPostSeo] = useState(false);
 
   // Banner Modal state
   const [bannerModalOpen, setBannerModalOpen] = useState(false);
@@ -186,10 +191,12 @@ export function ContentHubPage() {
         excerptFa: post.excerptFa || '',
         contentFa: post.contentFa,
         coverImage: post.coverImage || '',
+        coverImageAlt: post.coverImageAlt || '',
         categoryFa: post.categoryFa || 'بررسی تخصصی',
         status: post.status,
         seoTitle: post.seoTitle || '',
         seoDescription: post.seoDescription || '',
+        canonicalUrl: post.canonicalUrl || '',
       });
     } else {
       setEditingPost(null);
@@ -199,13 +206,47 @@ export function ContentHubPage() {
         excerptFa: '',
         contentFa: '',
         coverImage: '',
+        coverImageAlt: '',
         categoryFa: 'بررسی تخصصی',
         status: 'draft',
         seoTitle: '',
         seoDescription: '',
+        canonicalUrl: '',
       });
     }
     setPostModalOpen(true);
+  };
+
+  const handleGeneratePostSeo = async () => {
+    if (!postForm.titleFa.trim()) {
+      pushToast({ tone: 'warning', title: 'ابتدا عنوان مقاله را وارد کنید.' });
+      return;
+    }
+    setGeneratingPostSeo(true);
+    try {
+      const { seo: generated } = await adminApi.generateAiSeoContent({
+        targetType: 'post',
+        nameFa: postForm.titleFa.trim(),
+        category: postForm.categoryFa,
+        existingDescription: postForm.excerptFa?.trim() || postForm.contentFa?.slice(0, 300),
+        slug: postForm.slug,
+      });
+      setPostForm((prev) => ({
+        ...prev,
+        seoTitle: generated.seoTitle,
+        seoDescription: generated.seoDescription,
+        coverImageAlt: generated.imageAlt || prev.coverImageAlt,
+        slug: prev.slug || generated.suggestedSlug,
+      }));
+      pushToast({ tone: 'success', title: 'متاتگ‌های سئو مقاله با هوش مصنوعی تولید شد.' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof ApiError ? err.message : 'تولید سئوی مقاله ناموفق بود.',
+      });
+    } finally {
+      setGeneratingPostSeo(false);
+    }
   };
 
   const openBannerModal = (banner?: CmsBanner) => {
@@ -275,8 +316,10 @@ export function ContentHubPage() {
           contentFa: postForm.contentFa.trim(),
           excerptFa: postForm.excerptFa?.trim() || null,
           coverImage: postForm.coverImage?.trim() || null,
+          coverImageAlt: postForm.coverImageAlt?.trim() || null,
           seoTitle: postForm.seoTitle?.trim() || null,
           seoDescription: postForm.seoDescription?.trim() || null,
+          canonicalUrl: postForm.canonicalUrl?.trim() || null,
         },
         editingPost?.id
       );
@@ -462,6 +505,15 @@ export function ContentHubPage() {
 
           <Button
             type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/seo')}
+            icon={<Globe className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+          >
+            مرکز سئو
+          </Button>
+          <Button
+            type="button"
             variant="primary"
             size="sm"
             onClick={() => {
@@ -632,6 +684,8 @@ export function ContentHubPage() {
                     <img
                       src={banner.imageUrl}
                       alt={banner.titleFa}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   </div>
@@ -814,18 +868,33 @@ export function ContentHubPage() {
             </div>
           </div>
 
-          <div>
-            <label htmlFor="cms-post-cover" className="block font-medium text-[#111315] mb-1.5">
-              نشانی تصویر کاور (اختیاری)
-            </label>
-            <input
-              id="cms-post-cover"
-              type="url"
-              dir="ltr"
-              value={postForm.coverImage || ''}
-              onChange={(e) => setPostForm((p) => ({ ...p, coverImage: e.target.value }))}
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315]"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cms-post-cover" className="block font-medium text-[#111315] mb-1.5">
+                نشانی تصویر کاور (اختیاری)
+              </label>
+              <input
+                id="cms-post-cover"
+                type="url"
+                dir="ltr"
+                value={postForm.coverImage || ''}
+                onChange={(e) => setPostForm((p) => ({ ...p, coverImage: e.target.value }))}
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315]"
+              />
+            </div>
+            <div>
+              <label htmlFor="cms-post-cover-alt" className="block font-medium text-[#111315] mb-1.5">
+                متن جایگزین تصویر کاور (Alt Text)
+              </label>
+              <input
+                id="cms-post-cover-alt"
+                type="text"
+                value={postForm.coverImageAlt || ''}
+                onChange={(e) => setPostForm((p) => ({ ...p, coverImageAlt: e.target.value }))}
+                placeholder="تصویر بررسی تخصصی گوشی..."
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+              />
+            </div>
           </div>
 
           <div>
@@ -842,30 +911,58 @@ export function ContentHubPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-black/[0.08]">
-            <div>
-              <label htmlFor="cms-post-seotitle" className="block font-medium text-[#111315] mb-1.5">
-                عنوان سئو (Meta Title)
-              </label>
-              <input
-                id="cms-post-seotitle"
-                type="text"
-                value={postForm.seoTitle || ''}
-                onChange={(e) => setPostForm((p) => ({ ...p, seoTitle: e.target.value }))}
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
-              />
+          <div className="pt-2 border-t border-black/[0.08] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[#111315]">تنظیمات سئو مقاله</span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={generatingPostSeo}
+                onClick={() => void handleGeneratePostSeo()}
+                icon={<Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                تولید سئو با AI
+              </Button>
             </div>
-            <div>
-              <label htmlFor="cms-post-seodesc" className="block font-medium text-[#111315] mb-1.5">
-                توضیحات سئو (Meta Description)
-              </label>
-              <input
-                id="cms-post-seodesc"
-                type="text"
-                value={postForm.seoDescription || ''}
-                onChange={(e) => setPostForm((p) => ({ ...p, seoDescription: e.target.value }))}
-                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="cms-post-seotitle" className="block font-medium text-[#111315] mb-1.5">
+                  عنوان سئو (Meta Title)
+                </label>
+                <input
+                  id="cms-post-seotitle"
+                  type="text"
+                  value={postForm.seoTitle || ''}
+                  onChange={(e) => setPostForm((p) => ({ ...p, seoTitle: e.target.value }))}
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+                />
+              </div>
+              <div>
+                <label htmlFor="cms-post-canonical" className="block font-medium text-[#111315] mb-1.5">
+                  نشانی کانونیکال (Canonical URL - اختیاری)
+                </label>
+                <input
+                  id="cms-post-canonical"
+                  type="url"
+                  dir="ltr"
+                  value={postForm.canonicalUrl || ''}
+                  onChange={(e) => setPostForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="cms-post-seodesc" className="block font-medium text-[#111315] mb-1.5">
+                  توضیحات سئو (Meta Description)
+                </label>
+                <input
+                  id="cms-post-seodesc"
+                  type="text"
+                  value={postForm.seoDescription || ''}
+                  onChange={(e) => setPostForm((p) => ({ ...p, seoDescription: e.target.value }))}
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+                />
+              </div>
             </div>
           </div>
         </form>

@@ -194,6 +194,7 @@ export function getRequiredPermissionsForRoute(
   if (pathname.startsWith('/home-slides') || pathname.startsWith('/hero-slider')) {
     return ['content.manage'];
   }
+  if (pathname.startsWith('/seo')) return ['content.manage', 'settings.manage'];
   if (pathname.startsWith('/content')) return ['content.manage'];
   if (pathname.startsWith('/reports')) return ['reports.read'];
   if (pathname.startsWith('/audit-logs')) return ['audit.read'];

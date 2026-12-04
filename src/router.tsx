@@ -61,10 +61,10 @@ function readWindowLocation(): RouterLocation {
   }
   const pathname = window.location.pathname || '/';
   const search = window.location.search || '';
-  if (pathname !== '/' && pathname !== '/index.html') {
-    return splitRouteParts(`${pathname}${search}`);
+  if (pathname === '/index.html') {
+    return splitRouteParts(`/${search}`);
   }
-  return splitRouteParts(`/${search}`);
+  return splitRouteParts(`${pathname}${search}`);
 }
 
 export function RouterProvider({ children }: { children: ReactNode }) {
@@ -73,12 +73,16 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Normalize non-hash deep links (e.g., /products -> /#/products) on initial load
-    // so browser refresh on any static host never hits server 404.
-    if (!window.location.hash.startsWith('#/')) {
+    // Upgrade legacy hash URLs (e.g. /#/products) to clean History API URLs (/products).
+    if (window.location.hash.startsWith('#/')) {
       const current = readWindowLocation();
-      const targetHash = `#${current.pathname}${current.search}`;
-      window.history.replaceState(null, '', `/${targetHash}`);
+      const cleanUrl = `${current.pathname}${current.search}`;
+      window.history.replaceState(null, '', cleanUrl);
+      setLocation(current);
+    } else if (window.location.pathname === '/index.html') {
+      const current = readWindowLocation();
+      const cleanUrl = `${current.pathname}${current.search}`;
+      window.history.replaceState(null, '', cleanUrl);
       setLocation(current);
     }
 
@@ -96,13 +100,12 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     const normalized = normalizeRouteTarget(to);
     if (typeof window !== 'undefined') {
-      const targetUrl = `/#${normalized}`;
-      const currentHash = window.location.hash || '#/';
-      if (currentHash !== `#${normalized}` || window.location.pathname !== '/') {
+      const currentFull = `${window.location.pathname || '/'}${window.location.search || ''}`;
+      if (currentFull !== normalized || window.location.hash) {
         if (options?.replace) {
-          window.history.replaceState(null, '', targetUrl);
+          window.history.replaceState(null, '', normalized);
         } else {
-          window.history.pushState(null, '', targetUrl);
+          window.history.pushState(null, '', normalized);
         }
       }
       setLocation(splitRouteParts(normalized));
@@ -161,7 +164,7 @@ export function Link({ to, replace, onClick, children, ...rest }: LinkProps) {
   };
 
   return (
-    <a href={`#${normalized}`} onClick={handleClick} {...rest}>
+    <a href={normalized} onClick={handleClick} {...rest}>
       {children}
     </a>
   );

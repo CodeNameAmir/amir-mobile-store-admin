@@ -65,6 +65,8 @@ import type {
   RbacRole,
   SendCouponEmailInput,
   SendCouponEmailResult,
+  SeoGeneratedContent,
+  SeoGeneratePayload,
   ShippingMethod,
   ShippingMethodInput,
   StockMovement,
@@ -2639,6 +2641,33 @@ export const adminApi = {
     invalidateCachePrefix('back-in-stock:');
     invalidateCachePrefix('audit-logs:');
     return res;
+  },
+
+  // Section 19: AI SEO Content Generator & Local SEO Artifact Sync
+  async generateAiSeoContent(payload: SeoGeneratePayload): Promise<{ seo: SeoGeneratedContent }> {
+    return requestJson<{ seo: SeoGeneratedContent }>('/api/gemini/seo', {
+      method: 'POST',
+      baseUrl: '',
+      body: JSON.stringify(payload),
+      timeoutMs: 45_000,
+    });
+  },
+
+  async syncLocalSeoArtifacts(payload: {
+    robotsTxt?: string;
+    sitemapXml?: string;
+    redirects?: Array<{
+      fromPath: string;
+      toPath: string;
+      statusCode: 301 | 302;
+      isActive: boolean;
+    }>;
+  }): Promise<{ ok: boolean; updatedAt?: string }> {
+    return requestJson<{ ok: boolean; updatedAt?: string }>('/api/local-seo/sync', {
+      method: 'POST',
+      baseUrl: '',
+      body: JSON.stringify(payload),
+    });
   },
 };
 

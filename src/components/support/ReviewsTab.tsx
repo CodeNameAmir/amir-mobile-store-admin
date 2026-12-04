@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, MessageCircle, RefreshCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
+import { Check, Code2, MessageCircle, RefreshCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
 import type { ProductReview } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
 import { formatPersianDateTime, toPersianDigits } from '../../utils/formatters';
+import { buildReviewSchema } from '../../utils/seo';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/Pagination';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { StatusTag } from '../ui/StatusBadge';
@@ -37,6 +39,7 @@ export function ReviewsTab() {
 
   const [deleteTarget, setDeleteTarget] = useState<ProductReview | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [schemaModalOpen, setSchemaModalOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
@@ -194,15 +197,27 @@ export function ReviewsTab() {
             </select>
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void loadReviews()}
-            icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
-          >
-            به‌روزرسانی
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={items.filter((r) => r.isApproved).length === 0}
+              onClick={() => setSchemaModalOpen(true)}
+              icon={<Code2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              اسکیمای نظرات (Review Schema)
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadReviews()}
+              icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              به‌روزرسانی
+            </Button>
+          </div>
         </div>
       </Card>
 
@@ -336,6 +351,35 @@ export function ReviewsTab() {
         description={`آیا از حذف دیدگاه «${deleteTarget?.author || ''}» اطمینان دارید؟`}
         confirmLabel="حذف دیدگاه"
       />
+
+      <Modal
+        open={schemaModalOpen}
+        onClose={() => setSchemaModalOpen(false)}
+        title="داده‌های ساختاریافته نظرات (Review JSON-LD Schema)"
+        subtitle="خروجی استاندارد Schema.org برای دیدگاه‌های تاییدشده جهت نمایش ستاره امتیاز در نتایج گوگل"
+        maxWidthClass="max-w-2xl"
+        footer={
+          <Button type="button" variant="outline" onClick={() => setSchemaModalOpen(false)}>
+            بستن
+          </Button>
+        }
+      >
+        <pre
+          dir="ltr"
+          className="p-3.5 rounded-xl bg-[#f6f6f7] border border-black/[0.08] text-[11px] font-mono text-[#111315] overflow-auto max-h-96"
+        >
+          {JSON.stringify(
+            items
+              .filter((r) => r.isApproved)
+              .map((r) => ({
+                '@context': 'https://schema.org',
+                ...buildReviewSchema(r, r.productNameFa || r.productId),
+              })),
+            null,
+            2
+          )}
+        </pre>
+      </Modal>
     </div>
   );
 }

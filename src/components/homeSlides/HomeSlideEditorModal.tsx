@@ -593,6 +593,8 @@ export function HomeSlideEditorModal({
                   <img
                     src={preview.resolvedImage}
                     alt={preview.resolvedCaptionTitle}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-contain p-2"
                   />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Plus, RefreshCw, Save, Store, Trash2 } from 'lucide-react';
+import { Globe, Plus, RefreshCw, Save, Store, Trash2 } from 'lucide-react';
+import { Link } from '../../router';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
@@ -13,6 +14,8 @@ const KNOWN_KEYS = new Set([
   'announcement_text',
   'free_shipping_threshold',
   'support_phone',
+  'seo_global_config',
+  'seo_redirects',
 ]);
 
 interface ExtraSettingRow {
@@ -199,15 +202,24 @@ export function StoreSettingsPanel() {
             </div>
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void loadSettings()}
-            icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
-          >
-            بارگذاری مجدد
-          </Button>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/seo"
+              className="h-8 px-3 rounded-lg border border-black/[0.1] bg-white hover:bg-[#f6f6f7] text-xs font-medium text-[#0f49bd] inline-flex items-center gap-1.5 transition-colors duration-150"
+            >
+              <Globe className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>مدیریت سئو در مرکز سئو</span>
+            </Link>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadSettings()}
+              icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              بارگذاری مجدد
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

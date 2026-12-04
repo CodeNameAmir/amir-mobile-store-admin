@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+Allow: /product/
+Allow: /category/
+Allow: /brand/
+Allow: /blog/
+
+Disallow: /admin/
+Disallow: /login
+Disallow: /cart
+Disallow: /checkout
+Disallow: /account
+Disallow: /profile
+Disallow: /orders
+Disallow: /api/
+Disallow: /*?sort=
+Disallow: /*?page=
+Disallow: /search
+
+Sitemap: https://amir-mobile-store.codenameamir.ir/sitemap.xml

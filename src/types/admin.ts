@@ -166,6 +166,15 @@ export interface Product {
   seoTitle?: string | null;
   seoDescription?: string | null;
   canonicalUrl?: string | null;
+  imageAlt?: string | null;
+  imageAlts?: Record<string, string>;
+  ogTitle?: string | null;
+  ogDescription?: string | null;
+  ogImage?: string | null;
+  twitterTitle?: string | null;
+  twitterDescription?: string | null;
+  seoContentFa?: string | null;
+  noIndex?: boolean;
   attributeValues?: ProductAttributeValue[];
   variants?: ProductVariant[];
   priceUpdatedAt?: string;
@@ -211,6 +220,15 @@ export interface ProductInput {
   seoTitle?: string | null;
   seoDescription?: string | null;
   canonicalUrl?: string | null;
+  imageAlt?: string | null;
+  imageAlts?: Record<string, string>;
+  ogTitle?: string | null;
+  ogDescription?: string | null;
+  ogImage?: string | null;
+  twitterTitle?: string | null;
+  twitterDescription?: string | null;
+  seoContentFa?: string | null;
+  noIndex?: boolean;
 }
 
 export type ImeiDeviceStatus = 'in_stock' | 'reserved' | 'sold' | 'returned' | 'defective';
@@ -268,8 +286,12 @@ export interface CategoryItem {
   iconName: string;
   parentId: string | null;
   image: string;
+  imageAlt?: string;
   seoTitle: string;
   seoDescription: string;
+  canonicalUrl?: string;
+  seoContentFa?: string;
+  noIndex?: boolean;
   sortOrder: number;
   isActive: boolean;
   createdAt?: string;
@@ -286,8 +308,12 @@ export interface CategoryInput {
   iconName?: string;
   parentId?: string | null;
   image?: string;
+  imageAlt?: string;
   seoTitle?: string;
   seoDescription?: string;
+  canonicalUrl?: string;
+  seoContentFa?: string;
+  noIndex?: boolean;
   sortOrder: number;
   isActive: boolean;
 }
@@ -298,7 +324,14 @@ export interface BrandItem {
   labelFa: string;
   slug: string;
   logoUrl: string;
+  logoAlt?: string;
   websiteUrl: string;
+  descriptionFa?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  canonicalUrl?: string;
+  seoContentFa?: string;
+  noIndex?: boolean;
   sortOrder: number;
   isFeatured: boolean;
   isActive: boolean;
@@ -312,7 +345,14 @@ export interface BrandInput {
   labelFa?: string;
   slug: string;
   logoUrl?: string;
+  logoAlt?: string;
   websiteUrl?: string;
+  descriptionFa?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  canonicalUrl?: string;
+  seoContentFa?: string;
+  noIndex?: boolean;
   sortOrder: number;
   isFeatured: boolean;
   isActive: boolean;
@@ -1071,10 +1111,12 @@ export interface CmsPost {
   excerptFa?: string | null;
   contentFa: string;
   coverImage?: string | null;
+  coverImageAlt?: string | null;
   categoryFa: string;
   status: CmsPostStatus;
   seoTitle?: string | null;
   seoDescription?: string | null;
+  canonicalUrl?: string | null;
   publishedAt?: string | null;
   createdAt: string;
   updatedAt?: string;
@@ -1086,10 +1128,12 @@ export interface CmsPostInput {
   excerptFa?: string | null;
   contentFa: string;
   coverImage?: string | null;
+  coverImageAlt?: string | null;
   categoryFa: string;
   status: CmsPostStatus;
   seoTitle?: string | null;
   seoDescription?: string | null;
+  canonicalUrl?: string | null;
 }
 
 export interface CmsBanner {
@@ -1303,3 +1347,87 @@ export interface HomeHeroSlideDTO {
 }
 
 export type HomeHeroSlideInput = Partial<HomeHeroSlideDTO> & { title: string };
+
+// SEO Center & Optimization (Section 19)
+export interface SeoRedirectRule {
+  id: string;
+  fromPath: string;
+  toPath: string;
+  statusCode: 301 | 302;
+  isActive: boolean;
+  note?: string;
+  createdAt?: string;
+}
+
+export interface SeoOrganizationConfig {
+  nameFa: string;
+  legalName: string;
+  url: string;
+  logoUrl: string;
+  phone: string;
+  email: string;
+  addressFa: string;
+  city: string;
+  countryCode: string;
+  postalCode: string;
+  sameAs: string[];
+}
+
+export interface SeoGlobalConfig {
+  siteTitleTemplate: string;
+  defaultTitle: string;
+  defaultDescription: string;
+  canonicalBaseUrl: string;
+  defaultOgImage: string;
+  twitterHandle: string;
+  twitterCardType: 'summary' | 'summary_large_image';
+  noindexPaths: string[];
+  noindexAdminPanel: boolean;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  ga4MeasurementId: string;
+  gtmContainerId: string;
+  clarityProjectId: string;
+  robotsTxt: string;
+  organization: SeoOrganizationConfig;
+  updatedAt?: string;
+}
+
+export type SeoTargetType = 'product' | 'category' | 'brand' | 'post';
+
+export interface SeoGeneratePayload {
+  targetType: SeoTargetType;
+  nameFa: string;
+  nameEn?: string;
+  brand?: string;
+  category?: string;
+  specsSummary?: string;
+  existingDescription?: string;
+  slug?: string;
+  price?: number;
+}
+
+export interface SeoGeneratedContent {
+  seoTitle: string;
+  seoDescription: string;
+  seoContentFa: string;
+  ogTitle: string;
+  ogDescription: string;
+  twitterTitle: string;
+  twitterDescription: string;
+  imageAlt: string;
+  focusKeywords: string[];
+  suggestedSlug: string;
+}
+
+export type WebVitalRating = 'good' | 'needs-improvement' | 'poor';
+
+export interface WebVitalMetric {
+  name: 'LCP' | 'CLS' | 'INP' | 'FCP' | 'TTFB';
+  labelFa: string;
+  value: number;
+  unit: 'ms' | 'score';
+  rating: WebVitalRating;
+  targetText: string;
+}
+

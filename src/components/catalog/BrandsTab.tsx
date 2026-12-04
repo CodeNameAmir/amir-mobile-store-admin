@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Award, Edit3, ExternalLink, Plus, RefreshCw, RotateCcw, Star, Trash2, Upload } from 'lucide-react';
+import { Award, Edit3, ExternalLink, Globe, Plus, RefreshCw, RotateCcw, Star, Trash2, Upload } from 'lucide-react';
+import { Link } from '../../router';
 import type { BrandInput, BrandItem } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
@@ -20,7 +21,12 @@ const EMPTY_BRAND: BrandInput = {
   labelFa: '',
   slug: '',
   logoUrl: '',
+  logoAlt: '',
   websiteUrl: '',
+  descriptionFa: '',
+  seoTitle: '',
+  seoDescription: '',
+  canonicalUrl: '',
   sortOrder: 1,
   isFeatured: false,
   isActive: true,
@@ -85,7 +91,12 @@ export function BrandsTab() {
       labelFa: brand.labelFa,
       slug: brand.slug,
       logoUrl: brand.logoUrl,
+      logoAlt: brand.logoAlt || '',
       websiteUrl: brand.websiteUrl,
+      descriptionFa: brand.descriptionFa || '',
+      seoTitle: brand.seoTitle || '',
+      seoDescription: brand.seoDescription || '',
+      canonicalUrl: brand.canonicalUrl || '',
       sortOrder: brand.sortOrder ?? 1,
       isFeatured: brand.isFeatured,
       isActive: brand.isActive,
@@ -104,7 +115,12 @@ export function BrandsTab() {
       labelFa: (form.labelFa || '').trim(),
       slug: slugifyProductId(form.slug),
       logoUrl: (form.logoUrl || '').trim(),
+      logoAlt: (form.logoAlt || '').trim(),
       websiteUrl: (form.websiteUrl || '').trim(),
+      descriptionFa: (form.descriptionFa || '').trim(),
+      seoTitle: (form.seoTitle || '').trim(),
+      seoDescription: (form.seoDescription || '').trim(),
+      canonicalUrl: (form.canonicalUrl || '').trim(),
       sortOrder: Number.isInteger(Number(form.sortOrder)) ? Number(form.sortOrder) : 1,
       isFeatured: Boolean(form.isFeatured),
       isActive: Boolean(form.isActive),
@@ -324,6 +340,13 @@ export function BrandsTab() {
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-left">
                       <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          to={`/brands/${encodeURIComponent(brand.slug)}`}
+                          className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#f6f6f7] text-xs font-medium text-[#0f49bd] transition-colors duration-150"
+                        >
+                          <Globe className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                          <span>صفحه و سئو</span>
+                        </Link>
                         <Button
                           type="button"
                           variant="secondary"
@@ -541,6 +564,48 @@ export function BrandsTab() {
                 value={form.websiteUrl || ''}
                 onChange={(e) => setForm((p) => ({ ...p, websiteUrl: e.target.value }))}
                 placeholder="https://www.apple.com"
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="brand-logo-alt" className="block text-xs font-medium text-[#111315] mb-1.5">
+                متن جایگزین لوگو (Alt Text)
+              </label>
+              <input
+                id="brand-logo-alt"
+                type="text"
+                value={form.logoAlt || ''}
+                onChange={(e) => setForm((p) => ({ ...p, logoAlt: e.target.value }))}
+                placeholder="لوگوی رسمی برند اپل"
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="brand-seo-title" className="block text-xs font-medium text-[#111315] mb-1.5">
+                عنوان سئو صفحه برند
+              </label>
+              <input
+                id="brand-seo-title"
+                type="text"
+                value={form.seoTitle || ''}
+                onChange={(e) => setForm((p) => ({ ...p, seoTitle: e.target.value }))}
+                placeholder="خرید گوشی اپل با گارانتی معتبر"
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="brand-seo-desc" className="block text-xs font-medium text-[#111315] mb-1.5">
+                توضیحات متا صفحه برند
+              </label>
+              <input
+                id="brand-seo-desc"
+                type="text"
+                value={form.seoDescription || ''}
+                onChange={(e) => setForm((p) => ({ ...p, seoDescription: e.target.value }))}
+                placeholder="قیمت روز و خرید انواع گوشی برند با گارانتی ۱۸ ماهه از فروشگاه موبایل امیر"
                 className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               />
             </div>

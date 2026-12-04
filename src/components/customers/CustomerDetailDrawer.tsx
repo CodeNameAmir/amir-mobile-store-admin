@@ -252,6 +252,8 @@ export function CustomerDetailDrawer({
                 <img
                   src={customer.avatarUrl}
                   alt={customer.fullName}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-11 w-11 rounded-full object-cover border border-black/[0.1] bg-white shrink-0"
                 />

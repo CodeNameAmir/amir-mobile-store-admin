@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
   Check,
+  Code2,
   Copy,
   Globe,
   Image as ImageIcon,
@@ -35,7 +36,9 @@ import { getCachedValue, setCachedValue } from '../services/adminCache';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useRouter } from '../router';
 import { useNotifications } from '../context/NotificationContext';
+import { useSeo } from '../context/SeoContext';
 import { useToast } from '../context/ToastContext';
+import { usePageSeo } from '../hooks/usePageSeo';
 import {
   BRAND_OPTIONS,
   CATEGORY_LABELS,
@@ -49,12 +52,20 @@ import {
   validateProductInput,
 } from '../utils/formatters';
 import { buildPriceDropEventMessage } from '../utils/notifications';
+import {
+  analyzeEntitySeo,
+  buildProductSchema,
+  buildProductSeoUrl,
+  isImageUrlWebpOrAvif,
+} from '../utils/seo';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { PriceInput } from '../components/ui/PriceInput';
+import { StatusTag } from '../components/ui/StatusBadge';
 import { ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
 import { ProductVariantsSection } from '../components/products/ProductVariantsSection';
 import { ProductAttributesSection } from '../components/products/ProductAttributesSection';
+import { SocialMetaPreview } from '../components/seo/SocialMetaPreview';
 
 const EMPTY_INPUT: ProductInput = {
   id: '',
@@ -106,6 +117,15 @@ const EMPTY_INPUT: ProductInput = {
   seoTitle: '',
   seoDescription: '',
   canonicalUrl: '',
+  imageAlt: '',
+  imageAlts: {},
+  ogTitle: '',
+  ogDescription: '',
+  ogImage: '',
+  twitterTitle: '',
+  twitterDescription: '',
+  seoContentFa: '',
+  noIndex: false,
 };
 
 const MOBILE_CUSTOM_SPEC_TEMPLATES: CustomSpecItem[] = [
@@ -187,6 +207,15 @@ function toProductInput(product: Product): ProductInput {
     seoTitle: product.seoTitle ?? '',
     seoDescription: product.seoDescription ?? '',
     canonicalUrl: product.canonicalUrl ?? '',
+    imageAlt: product.imageAlt ?? '',
+    imageAlts: product.imageAlts ? { ...product.imageAlts } : {},
+    ogTitle: product.ogTitle ?? '',
+    ogDescription: product.ogDescription ?? '',
+    ogImage: product.ogImage ?? '',
+    twitterTitle: product.twitterTitle ?? '',
+    twitterDescription: product.twitterDescription ?? '',
+    seoContentFa: product.seoContentFa ?? '',
+    noIndex: Boolean(product.noIndex),
   };
 }
 
@@ -201,6 +230,7 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
   const isEdit = mode === 'edit';
   const { navigate, searchParams } = useRouter();
   const { dispatchEventNotification } = useNotifications();
+  const { seoConfig } = useSeo();
   const { pushToast } = useToast();
 
   const initialTab = searchParams.get('tab');
@@ -220,6 +250,118 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [generatingAiSeo, setGeneratingAiSeo] = useState(false);
+  const [showSchemaPreview, setShowSchemaPreview] = useState(false);
+  const [copiedProductUrl, setCopiedProductUrl] = useState(false);
+
+  const productSeoUrl = useMemo(
+    () =>
+      buildProductSeoUrl(
+        {
+          id: form.id || productId || 'product',
+          slug: form.slug || form.id || 'product',
+          canonicalUrl: form.canonicalUrl,
+        },
+        seoConfig.canonicalBaseUrl
+      ),
+    [form.canonicalUrl, form.id, form.slug, productId, seoConfig.canonicalBaseUrl]
+  );
+
+  const productSchemaObj = useMemo(
+    () =>
+      buildProductSchema(
+        {
+          ...loadedProduct,
+          id: form.id || productId || 'new-product',
+          slug: form.slug || form.id || 'new-product',
+          nameFa: form.nameFa || 'محصول موبایل',
+          nameEn: form.nameEn,
+          modelName: form.modelName,
+          descriptionFa: form.descriptionFa,
+          seoDescription: form.seoDescription,
+          canonicalUrl: form.canonicalUrl,
+          brand: form.brand,
+          price: form.price,
+          inStock: form.inStock,
+          stockCount: form.stockCount,
+          deviceCondition: form.deviceCondition,
+          image: form.image,
+          images: form.images,
+        },
+        {
+          baseUrl: seoConfig.canonicalBaseUrl,
+          sellerName: seoConfig.organization.nameFa,
+        }
+      ),
+    [form, loadedProduct, productId, seoConfig.canonicalBaseUrl, seoConfig.organization.nameFa]
+  );
+
+  usePageSeo({
+    title: isEdit
+      ? form.seoTitle?.trim() || (form.nameFa ? `ویرایش ${form.nameFa}` : 'ویرایش محصول')
+      : 'افزودن محصول جدید',
+    description: form.seoDescription?.trim() || form.descriptionFa?.trim() || undefined,
+    canonicalUrl: productSeoUrl,
+    ogTitle: form.ogTitle?.trim() || undefined,
+    ogDescription: form.ogDescription?.trim() || undefined,
+    ogImage: form.ogImage?.trim() || form.image?.trim() || undefined,
+    ogType: 'product',
+    twitterTitle: form.twitterTitle?.trim() || undefined,
+    twitterDescription: form.twitterDescription?.trim() || undefined,
+    noIndex: Boolean(form.noIndex),
+    breadcrumbs: [
+      { label: 'پیشخوان', to: '/' },
+      { label: 'محصولات', to: '/products' },
+      { label: isEdit ? form.nameFa || 'ویرایش محصول' : 'افزودن محصول جدید' },
+    ],
+    schemas: form.nameFa ? [productSchemaObj] : undefined,
+  });
+
+  const handleGenerateAiSeo = async () => {
+    if (!form.nameFa.trim() && !form.nameEn.trim()) {
+      pushToast({ tone: 'warning', title: 'ابتدا نام فارسی یا انگلیسی محصول را وارد کنید.' });
+      return;
+    }
+    setGeneratingAiSeo(true);
+    try {
+      const { seo: generated } = await adminApi.generateAiSeoContent({
+        targetType: 'product',
+        nameFa: form.nameFa.trim() || form.nameEn.trim(),
+        nameEn: form.nameEn.trim(),
+        brand: form.brand,
+        category: form.category,
+        specsSummary: [form.specs.chipset, form.specs.ram, form.specs.storageDefault, form.specs.camera]
+          .filter(Boolean)
+          .join(' | '),
+        existingDescription: form.descriptionFa || '',
+        slug: form.slug || form.id,
+        price: form.price,
+      });
+      setForm((prev) => ({
+        ...prev,
+        seoTitle: generated.seoTitle,
+        seoDescription: generated.seoDescription,
+        seoContentFa: generated.seoContentFa,
+        ogTitle: generated.ogTitle,
+        ogDescription: generated.ogDescription,
+        twitterTitle: generated.twitterTitle,
+        twitterDescription: generated.twitterDescription,
+        imageAlt: generated.imageAlt || prev.imageAlt,
+      }));
+      pushToast({
+        tone: 'success',
+        title: 'بسته کامل سئو محصول با هوش مصنوعی تولید شد',
+        description: 'عنوان متا، توضیحات سئو، متن تخصصی صفحه، Open Graph و Alt تصویر تکمیل شدند.',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: err instanceof ApiError ? err.message : 'تولید محتوای سئویی ناموفق بود.',
+      });
+    } finally {
+      setGeneratingAiSeo(false);
+    }
+  };
 
   useEffect(() => {
     void adminApi
@@ -618,6 +760,15 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
       seoTitle: form.seoTitle?.trim() || null,
       seoDescription: form.seoDescription?.trim() || null,
       canonicalUrl: form.canonicalUrl?.trim() || null,
+      imageAlt: form.imageAlt?.trim() || null,
+      imageAlts: form.imageAlts || {},
+      ogTitle: form.ogTitle?.trim() || null,
+      ogDescription: form.ogDescription?.trim() || null,
+      ogImage: form.ogImage?.trim() || null,
+      twitterTitle: form.twitterTitle?.trim() || null,
+      twitterDescription: form.twitterDescription?.trim() || null,
+      seoContentFa: form.seoContentFa?.trim() || null,
+      noIndex: Boolean(form.noIndex),
     };
 
     const validation = validateProductInput(cleaned);
@@ -1808,17 +1959,98 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
 
           {/* Section 5: SEO & Search Preview */}
           <Card padding="lg">
-            <div className="mb-4 pb-3 border-b border-black/[0.06] flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#52565e]" strokeWidth={1.5} aria-hidden="true" />
-              <div>
-                <h2 className="text-sm font-semibold text-[#111315]">۵. بهینه‌سازی موتورهای جستجو (SEO)</h2>
-                <p className="mt-0.5 text-xs text-[#52565e]">
-                  تنظیم عنوان متا، توضیحات متا و نشانی کانونیکال برای صفحه محصول
-                </p>
+            <div className="mb-4 pb-3 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-[#0f49bd]" strokeWidth={1.5} aria-hidden="true" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111315]">۵. بهینه‌سازی موتورهای جستجو (SEO) و شبکه‌های اجتماعی</h2>
+                  <p className="mt-0.5 text-xs text-[#52565e]">
+                    تنظیم عنوان متا، توضیحات، Open Graph، Twitter Card، نشانی اختصاصی و Product Schema
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowSchemaPreview((v) => !v)}
+                  icon={<Code2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+                >
+                  {showSchemaPreview ? 'بستن Schema' : 'Product Schema'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={generatingAiSeo}
+                  onClick={() => void handleGenerateAiSeo()}
+                  icon={<Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+                >
+                  تولید محتوای سئویی با AI
+                </Button>
               </div>
             </div>
 
             <div className="space-y-4">
+              <div className="p-3 rounded-xl bg-[#f6f6f7] border border-black/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[#7c818c]">نشانی اختصاصی محصول:</span>
+                  <p className="font-mono text-[#137333] truncate mt-0.5" dir="ltr">
+                    {productSeoUrl}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <StatusTag
+                    tone={
+                      analyzeEntitySeo({
+                        title: form.seoTitle,
+                        description: form.seoDescription,
+                        slug: form.slug || form.id,
+                        imageAlt: form.imageAlt,
+                        hasImage: Boolean(form.image),
+                        canonicalUrl: form.canonicalUrl,
+                      }).score >= 75
+                        ? 'success'
+                        : 'warning'
+                    }
+                  >
+                    سلامت سئو:{' '}
+                    {toPersianDigits(
+                      analyzeEntitySeo({
+                        title: form.seoTitle,
+                        description: form.seoDescription,
+                        slug: form.slug || form.id,
+                        imageAlt: form.imageAlt,
+                        hasImage: Boolean(form.image),
+                        canonicalUrl: form.canonicalUrl,
+                      }).score
+                    )}
+                    ٪
+                  </StatusTag>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(productSeoUrl);
+                        setCopiedProductUrl(true);
+                        setTimeout(() => setCopiedProductUrl(false), 1500);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md border border-black/[0.1] bg-white text-[#0f49bd] hover:bg-[#eef3fc] inline-flex items-center gap-1"
+                  >
+                    {copiedProductUrl ? (
+                      <Check className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    <span>کپی URL</span>
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label htmlFor="pe-seo-title" className="text-xs font-medium text-[#111315]">
@@ -1858,36 +2090,132 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
               </div>
 
               <div>
-                <label htmlFor="pe-canonical" className="block text-xs font-medium text-[#111315] mb-1.5">
-                  نشانی کانونیکال (Canonical URL - اختیاری)
+                <label htmlFor="pe-seo-content" className="block text-xs font-medium text-[#111315] mb-1.5">
+                  محتوای تکمیلی سئویی صفحه محصول (SEO Rich Copy)
                 </label>
-                <input
-                  id="pe-canonical"
-                  type="url"
-                  dir="ltr"
-                  value={form.canonicalUrl || ''}
-                  onChange={(e) => setForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
-                  placeholder={`https://amir-mobile-store.codenameamir.ir/product/${form.slug || 'slug'}`}
-                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+                <textarea
+                  id="pe-seo-content"
+                  rows={3}
+                  value={form.seoContentFa || ''}
+                  onChange={(e) => setForm((p) => ({ ...p, seoContentFa: e.target.value }))}
+                  placeholder="توضیحات تحلیلی و سئویی درباره ارزش خرید، دوربین، باتری و رجیستری محصول..."
+                  className="w-full p-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] leading-5 placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
                 />
               </div>
 
-              {/* SERP Preview Box */}
-              <div className="p-3.5 rounded-xl bg-[#f6f6f7] border border-black/[0.08] space-y-1">
-                <p className="text-[11px] font-medium text-[#7c818c]">پیش‌نمایش نتیجه در گوگل</p>
-                <p className="text-[11px] font-mono text-[#166534] truncate" dir="ltr">
-                  {form.canonicalUrl?.trim() ||
-                    `https://amir-mobile-store.codenameamir.ir/product/${form.slug || 'product-slug'}`}
-                </p>
-                <p className="text-sm font-medium text-[#0f49bd] line-clamp-1">
-                  {form.seoTitle?.trim() || form.nameFa || 'عنوان محصول در نتایج جستجو'}
-                </p>
-                <p className="text-xs text-[#52565e] line-clamp-2 leading-5">
-                  {form.seoDescription?.trim() ||
-                    form.descriptionFa?.trim() ||
-                    'توضیحات متا پس از وارد کردن در این بخش نمایش داده می‌شود.'}
-                </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pe-canonical" className="block text-xs font-medium text-[#111315] mb-1.5">
+                    نشانی کانونیکال (Canonical URL - اختیاری)
+                  </label>
+                  <input
+                    id="pe-canonical"
+                    type="url"
+                    dir="ltr"
+                    value={form.canonicalUrl || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
+                    placeholder={`https://amir-mobile-store.codenameamir.ir/product/${form.slug || 'slug'}`}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+                  />
+                </div>
+                <div className="flex items-end pb-1.5">
+                  <label className="flex items-center gap-2 text-xs text-[#52565e] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.noIndex)}
+                      onChange={(e) => setForm((p) => ({ ...p, noIndex: e.target.checked }))}
+                      className="h-4 w-4 rounded border-black/20 accent-[#0f49bd]"
+                    />
+                    <span>جلوگیری از ایندکس صفحه محصول (NoIndex)</span>
+                  </label>
+                </div>
               </div>
+
+              <div className="pt-3 border-t border-black/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pe-og-title" className="block text-xs font-medium text-[#111315] mb-1.5">
+                    عنوان Open Graph (اشتراک‌گذاری)
+                  </label>
+                  <input
+                    id="pe-og-title"
+                    type="text"
+                    value={form.ogTitle || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, ogTitle: e.target.value }))}
+                    placeholder={form.seoTitle || form.nameFa || 'عنوان نمایش در تلگرام و واتساپ'}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pe-tw-title" className="block text-xs font-medium text-[#111315] mb-1.5">
+                    عنوان Twitter Card
+                  </label>
+                  <input
+                    id="pe-tw-title"
+                    type="text"
+                    value={form.twitterTitle || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, twitterTitle: e.target.value }))}
+                    placeholder={form.ogTitle || form.seoTitle || form.nameFa || 'عنوان کارت توییتر'}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pe-og-desc" className="block text-xs font-medium text-[#111315] mb-1.5">
+                    توضیحات Open Graph
+                  </label>
+                  <input
+                    id="pe-og-desc"
+                    type="text"
+                    value={form.ogDescription || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, ogDescription: e.target.value }))}
+                    placeholder="توضیح کوتاه برای پیش‌نمایش لینک در پیام‌رسان‌ها"
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pe-og-image" className="block text-xs font-medium text-[#111315] mb-1.5">
+                    تصویر اختصاصی Open Graph (اختیاری)
+                  </label>
+                  <input
+                    id="pe-og-image"
+                    type="url"
+                    dir="ltr"
+                    value={form.ogImage || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, ogImage: e.target.value }))}
+                    placeholder={form.image || 'https://cdn.example.com/og-product.webp'}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315]"
+                  />
+                </div>
+              </div>
+
+              <SocialMetaPreview
+                seoTitle={form.seoTitle?.trim() || form.nameFa || 'عنوان محصول در نتایج جستجو'}
+                seoDescription={
+                  form.seoDescription?.trim() ||
+                  form.descriptionFa?.trim() ||
+                  'توضیحات متا پس از وارد کردن در این بخش نمایش داده می‌شود.'
+                }
+                pageUrl={productSeoUrl}
+                ogTitle={form.ogTitle?.trim() || undefined}
+                ogDescription={form.ogDescription?.trim() || undefined}
+                ogImage={form.ogImage?.trim() || form.image?.trim()}
+                twitterTitle={form.twitterTitle?.trim() || undefined}
+                twitterDescription={form.twitterDescription?.trim() || undefined}
+                siteName={seoConfig.organization.nameFa}
+              />
+
+              {showSchemaPreview && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#111315]">
+                    اسکیمای ساختاریافته محصول (Product + Offer JSON-LD)
+                  </p>
+                  <pre
+                    dir="ltr"
+                    className="p-3 rounded-xl bg-[#f6f6f7] border border-black/[0.08] text-[11px] font-mono text-[#111315] overflow-auto max-h-72"
+                  >
+                    {JSON.stringify(productSchemaObj, null, 2)}
+                  </pre>
+                </div>
+              )}
             </div>
           </Card>
         </div>
@@ -1902,17 +2230,38 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
 
             <div className="space-y-4">
               <div>
-                <label htmlFor="pe-image" className="block text-xs font-medium text-[#111315] mb-1.5">
-                  نشانی تصویر اصلی (کاور)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="pe-image" className="block text-xs font-medium text-[#111315]">
+                    نشانی تصویر اصلی (کاور)
+                  </label>
+                  {form.image.trim() && (
+                    <span className="text-[11px] text-[#7c818c]">
+                      {isImageUrlWebpOrAvif(form.image) ? 'فرمت بهینه WebP/AVIF' : 'توصیه: فرمت WebP'}
+                    </span>
+                  )}
+                </div>
                 <input
                   id="pe-image"
                   type="url"
                   dir="ltr"
                   value={form.image}
                   onChange={(e) => setForm((p) => ({ ...p, image: e.target.value }))}
-                  placeholder="https://cdn.example.com/iphone-16.jpg"
+                  placeholder="https://cdn.example.com/iphone-16.webp"
                   className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="pe-image-alt" className="block text-xs font-medium text-[#111315] mb-1.5">
+                  متن جایگزین تصویر اصلی (Alt Text)
+                </label>
+                <input
+                  id="pe-image-alt"
+                  type="text"
+                  value={form.imageAlt || ''}
+                  onChange={(e) => setForm((p) => ({ ...p, imageAlt: e.target.value }))}
+                  placeholder={`گوشی موبایل ${form.nameFa || 'مدل جدید'} با گارانتی معتبر`}
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
                 />
               </div>
 
@@ -1922,7 +2271,9 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                   {form.image.trim() && !imageFailed ? (
                     <img
                       src={form.image.trim()}
-                      alt={form.nameFa || 'پیش‌نمایش تصویر محصول'}
+                      alt={form.imageAlt?.trim() || form.nameFa || 'پیش‌نمایش تصویر محصول'}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setImageFailed(true)}
                       className="max-h-full max-w-full object-contain"
@@ -2021,19 +2372,22 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                       return (
                         <div
                           key={`${imgUrl}-${idx}`}
-                          className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#f6f6f7] border border-black/[0.06]"
+                          className="p-2 rounded-lg bg-[#f6f6f7] border border-black/[0.06] space-y-1.5"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <img
-                              src={imgUrl}
-                              alt={`تصویر ${idx + 1}`}
-                              referrerPolicy="no-referrer"
-                              className="h-8 w-8 rounded border border-black/[0.08] bg-white object-contain shrink-0"
-                            />
-                            <span className="font-mono text-[11px] text-[#52565e] truncate" dir="ltr">
-                              {imgUrl}
-                            </span>
-                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <img
+                                src={imgUrl}
+                                alt={form.imageAlts?.[imgUrl] || `تصویر ${idx + 1} ${form.nameFa || ''}`}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="h-8 w-8 rounded border border-black/[0.08] bg-white object-contain shrink-0"
+                              />
+                              <span className="font-mono text-[11px] text-[#52565e] truncate" dir="ltr">
+                                {imgUrl}
+                              </span>
+                            </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
@@ -2081,6 +2435,24 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                             </button>
                           </div>
+                          </div>
+                          <input
+                            type="text"
+                            aria-label={`متن جایگزین تصویر ${idx + 1}`}
+                            value={form.imageAlts?.[imgUrl] || ''}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setForm((prev) => ({
+                                ...prev,
+                                imageAlts: {
+                                  ...(prev.imageAlts || {}),
+                                  [imgUrl]: nextVal,
+                                },
+                              }));
+                            }}
+                            placeholder={`متن جایگزین تصویر ${toPersianDigits(idx + 1)} (Alt Text)`}
+                            className="w-full h-7 px-2.5 rounded border border-black/[0.1] bg-white text-[11px] text-[#111315] placeholder:text-[#7c818c] focus:outline-none focus:border-[#0f49bd]"
+                          />
                         </div>
                       );
                     })}

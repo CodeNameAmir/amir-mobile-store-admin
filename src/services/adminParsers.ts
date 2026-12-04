@@ -469,6 +469,21 @@ export function normalizeProduct(raw: unknown): Product {
     seoTitle: toOptionalString(row.seoTitle ?? row.seo_title),
     seoDescription: toOptionalString(row.seoDescription ?? row.seo_description),
     canonicalUrl: toOptionalString(row.canonicalUrl ?? row.canonical_url),
+    imageAlt: toOptionalString(row.imageAlt ?? row.image_alt),
+    imageAlts: isRecord(row.imageAlts ?? row.image_alts)
+      ? Object.fromEntries(
+          Object.entries((row.imageAlts ?? row.image_alts) as Record<string, unknown>)
+            .map(([k, v]) => [k, toStringSafe(v).trim()])
+            .filter(([, v]) => Boolean(v))
+        )
+      : undefined,
+    ogTitle: toOptionalString(row.ogTitle ?? row.og_title),
+    ogDescription: toOptionalString(row.ogDescription ?? row.og_description),
+    ogImage: toOptionalString(row.ogImage ?? row.og_image),
+    twitterTitle: toOptionalString(row.twitterTitle ?? row.twitter_title),
+    twitterDescription: toOptionalString(row.twitterDescription ?? row.twitter_description),
+    seoContentFa: toOptionalString(row.seoContentFa ?? row.seo_content_fa),
+    noIndex: toBooleanSafe(row.noIndex ?? row.no_index, false),
     attributeValues: Array.isArray(rawAttributeValues)
       ? rawAttributeValues
           .map(normalizeProductAttributeValue)
@@ -537,8 +552,12 @@ export function normalizeCategory(raw: unknown, idx = 0): CategoryItem {
     iconName: toStringSafe(row.iconName ?? row.icon_name, 'Folder'),
     parentId: toOptionalString(row.parentId ?? row.parent_id),
     image: toStringSafe(row.image ?? row.imageUrl ?? row.image_url, ''),
+    imageAlt: toStringSafe(row.imageAlt ?? row.image_alt, ''),
     seoTitle: toStringSafe(row.seoTitle ?? row.seo_title, ''),
     seoDescription: toStringSafe(row.seoDescription ?? row.seo_description, ''),
+    canonicalUrl: toStringSafe(row.canonicalUrl ?? row.canonical_url, ''),
+    seoContentFa: toStringSafe(row.seoContentFa ?? row.seo_content_fa, ''),
+    noIndex: toBooleanSafe(row.noIndex ?? row.no_index, false),
     sortOrder: Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1)),
     isActive: toBooleanSafe(row.isActive ?? row.is_active, true),
     createdAt: toOptionalString(row.createdAt ?? row.created_at) ?? undefined,
@@ -555,7 +574,14 @@ export function normalizeBrand(raw: unknown, idx = 0): BrandItem {
     labelFa: toStringSafe(row.labelFa ?? row.label_fa ?? row.nameFa ?? row.name_fa, ''),
     slug: toStringSafe(row.slug ?? id, ''),
     logoUrl: toStringSafe(row.logoUrl ?? row.logo_url ?? row.logo ?? row.image ?? row.imageUrl ?? row.image_url, ''),
+    logoAlt: toStringSafe(row.logoAlt ?? row.logo_alt, ''),
     websiteUrl: toStringSafe(row.websiteUrl ?? row.website_url, ''),
+    descriptionFa: toStringSafe(row.descriptionFa ?? row.description_fa, ''),
+    seoTitle: toStringSafe(row.seoTitle ?? row.seo_title, ''),
+    seoDescription: toStringSafe(row.seoDescription ?? row.seo_description, ''),
+    canonicalUrl: toStringSafe(row.canonicalUrl ?? row.canonical_url, ''),
+    seoContentFa: toStringSafe(row.seoContentFa ?? row.seo_content_fa, ''),
+    noIndex: toBooleanSafe(row.noIndex ?? row.no_index, false),
     sortOrder: Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1)),
     isFeatured: toBooleanSafe(row.isFeatured ?? row.is_featured, false),
     isActive: toBooleanSafe(row.isActive ?? row.is_active, true),
@@ -1366,10 +1392,12 @@ export function normalizeCmsPost(raw: unknown, idx = 0): CmsPost {
     excerptFa: toOptionalString(row.excerptFa ?? row.excerpt_fa ?? row.excerpt),
     contentFa: toStringSafe(row.contentFa ?? row.content_fa ?? row.content, ''),
     coverImage: toOptionalString(row.coverImage ?? row.cover_image),
+    coverImageAlt: toOptionalString(row.coverImageAlt ?? row.cover_image_alt),
     categoryFa: toStringSafe(row.categoryFa ?? row.category_fa ?? row.category, 'اخبار و بررسی'),
     status,
     seoTitle: toOptionalString(row.seoTitle ?? row.seo_title),
     seoDescription: toOptionalString(row.seoDescription ?? row.seo_description),
+    canonicalUrl: toOptionalString(row.canonicalUrl ?? row.canonical_url),
     publishedAt: toOptionalString(row.publishedAt ?? row.published_at),
     createdAt: toStringSafe(row.createdAt ?? row.created_at, ''),
     updatedAt: toOptionalString(row.updatedAt ?? row.updated_at) ?? undefined,

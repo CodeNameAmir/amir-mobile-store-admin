@@ -285,6 +285,8 @@ export function BrandLogoThumb({ src, name, slug, size = 'sm' }: BrandLogoThumbP
         <img
           src={trimmedSrc}
           alt={name || 'لوگوی برند'}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
           className="max-h-full max-w-full object-contain"
