@@ -5,6 +5,7 @@ import { adminApi } from '../services/adminApi';
 import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
 import { ApiError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import { useRouter } from '../router';
 import {
@@ -17,6 +18,7 @@ import {
   toPersianDigits,
 } from '../utils/formatters';
 import { maskPhone } from '../utils/masking';
+import { buildOrderEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Pagination } from '../components/ui/Pagination';
@@ -28,6 +30,7 @@ import { ManualOrderModal } from '../components/orders/ManualOrderModal';
 export function OrdersPage() {
   const { searchParams } = useRouter();
   const { preferences, can, canViewFullPii } = useAuth();
+  const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
@@ -172,13 +175,60 @@ export function OrdersPage() {
 
   const handleUpdateOrder = async (
     orderCode: string,
-    payload: { status: OrderStatus; adminNote: string; trackingCode?: string | null },
+    payload: {
+      status: OrderStatus;
+      adminNote: string;
+      trackingCode?: string | null;
+      notifyCustomer?: boolean;
+    },
     orderId?: string
   ) => {
+    const previousOrder =
+      selectedOrder?.orderCode === orderCode
+        ? selectedOrder
+        : items.find((o) => o.orderCode === orderCode) || null;
     try {
-      const res = await adminApi.updateOrder(orderCode, payload, orderId);
+      const res = await adminApi.updateOrder(
+        orderCode,
+        {
+          status: payload.status,
+          adminNote: payload.adminNote,
+          trackingCode: payload.trackingCode,
+        },
+        orderId
+      );
       const confirmed = await reconcileConfirmedOrder(orderCode, res.order);
+      const targetOrder = confirmed || previousOrder;
       const finalStatus = confirmed?.status ?? payload.status;
+
+      if (payload.notifyCustomer !== false) {
+        const msgPayload = buildOrderEventMessage({
+          orderCode,
+          customerName: targetOrder?.customerName,
+          status: finalStatus,
+          trackingCode: payload.trackingCode ?? targetOrder?.trackingCode,
+          totalAmount: targetOrder?.totalAmount,
+        });
+        void dispatchEventNotification(
+          {
+            eventType: msgPayload.eventType,
+            channels: ['in_site', 'sms', 'email', 'push'],
+            title: msgPayload.title,
+            message: msgPayload.message,
+            link: `/orders?orderCode=${encodeURIComponent(orderCode)}`,
+            targetUserId: targetOrder?.userId ?? null,
+            targetUserName: targetOrder?.customerName ?? null,
+            recipientPhone: targetOrder?.customerPhone ?? null,
+            metadata: {
+              orderCode,
+              status: finalStatus,
+              trackingCode: payload.trackingCode ?? targetOrder?.trackingCode ?? null,
+            },
+          },
+          { silentToast: true }
+        );
+      }
+
       pushToast({
         tone: 'success',
         title: 'سفارش به‌روزرسانی شد',
@@ -199,9 +249,33 @@ export function OrdersPage() {
     payload: { reason: string; restoreStock: boolean },
     orderId?: string
   ) => {
+    const previousOrder =
+      selectedOrder?.orderCode === orderCode
+        ? selectedOrder
+        : items.find((o) => o.orderCode === orderCode) || null;
     try {
       const res = await adminApi.cancelOrder(orderCode, payload, orderId);
-      await reconcileConfirmedOrder(orderCode, res.order);
+      const confirmed = await reconcileConfirmedOrder(orderCode, res.order);
+      const targetOrder = confirmed || previousOrder;
+      const msgPayload = buildOrderEventMessage({
+        orderCode,
+        customerName: targetOrder?.customerName,
+        status: 'cancelled',
+      });
+      void dispatchEventNotification(
+        {
+          eventType: msgPayload.eventType,
+          channels: ['in_site', 'sms', 'email', 'push'],
+          title: msgPayload.title,
+          message: `${msgPayload.message} دلیل: ${payload.reason}`,
+          link: `/orders?orderCode=${encodeURIComponent(orderCode)}`,
+          targetUserId: targetOrder?.userId ?? null,
+          targetUserName: targetOrder?.customerName ?? null,
+          recipientPhone: targetOrder?.customerPhone ?? null,
+          metadata: { orderCode, status: 'cancelled' },
+        },
+        { silentToast: true }
+      );
       pushToast({
         tone: 'success',
         title: 'سفارش لغو شد',

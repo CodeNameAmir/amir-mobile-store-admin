@@ -31,6 +31,7 @@ import {
 } from '../services/adminCache';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import { useRouter } from '../router';
 import {
@@ -43,6 +44,7 @@ import {
   toEnglishDigits,
   toPersianDigits,
 } from '../utils/formatters';
+import { buildPriceDropEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -61,6 +63,7 @@ type SortFilter = 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'bestsel
 export function ProductsPage() {
   const { searchParams, navigate } = useRouter();
   const { preferences } = useAuth();
+  const { dispatchEventNotification, sendBulkBroadcast } = useNotifications();
   const { pushToast } = useToast();
 
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
@@ -189,12 +192,46 @@ export function ProductsPage() {
         title: 'ویرایش سریع ذخیره شد',
         description: res.product.nameFa,
       });
+      if (prev && res.product.price < prev.price) {
+        const dropInfo = buildPriceDropEventMessage({
+          productName: res.product.nameFa,
+          oldPrice: prev.price,
+          newPrice: res.product.price,
+        });
+        void dispatchEventNotification(
+          {
+            eventType: 'price_drop',
+            channels: ['in_site', 'email', 'push'],
+            title: dropInfo.title,
+            message: dropInfo.message,
+            link: `/products/edit?id=${encodeURIComponent(res.product.id)}`,
+            metadata: {
+              productId: res.product.id,
+              oldPrice: prev.price,
+              newPrice: res.product.price,
+              discountPercent: dropInfo.discountPercent,
+            },
+          },
+          { silentToast: true }
+        );
+      }
       if (
         prev &&
         (!prev.inStock || prev.stockCount <= 0) &&
         res.product.inStock &&
         res.product.stockCount > 0
       ) {
+        void dispatchEventNotification(
+          {
+            eventType: 'back_in_stock',
+            channels: ['in_site', 'sms', 'email', 'push'],
+            title: `موجود شدن ${res.product.nameFa}`,
+            message: `محصول «${res.product.nameFa}» مجدداً در انبار موجود شد (${toPersianDigits(res.product.stockCount)} عدد).`,
+            link: `/back-in-stock?productId=${encodeURIComponent(res.product.id)}`,
+            metadata: { productId: res.product.id, stockCount: res.product.stockCount },
+          },
+          { silentToast: true }
+        );
         pushToast({
           tone: 'info',
           title: 'محصول مجدداً موجود شد',
@@ -263,6 +300,19 @@ export function ProductsPage() {
     setBulkBusy(true);
     try {
       const res = await adminApi.bulkUpdateProducts(payload);
+      const isPriceDropBulk =
+        (payload.action === 'adjust_price_percent' && (payload.percentDelta ?? 0) < 0) ||
+        (payload.action === 'adjust_price_fixed' && (payload.amountDeltaToman ?? 0) < 0);
+      if (isPriceDropBulk && res.updatedCount > 0) {
+        void sendBulkBroadcast({
+          eventType: 'price_drop',
+          channels: ['in_site', 'email', 'push'],
+          audienceMode: 'all_customers',
+          title: 'کاهش قیمت گروهی محصولات فروشگاه',
+          message: `قیمت ${toPersianDigits(res.updatedCount)} محصول در فروشگاه موبایل امیر کاهش یافت.`,
+          link: '/products',
+        });
+      }
       pushToast({
         tone: 'success',
         title: successTitle,

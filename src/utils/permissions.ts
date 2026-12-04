@@ -197,6 +197,9 @@ export function getRequiredPermissionsForRoute(
   if (pathname.startsWith('/content')) return ['content.manage'];
   if (pathname.startsWith('/reports')) return ['reports.read'];
   if (pathname.startsWith('/audit-logs')) return ['audit.read'];
+  if (pathname.startsWith('/notifications')) {
+    return ['dashboard.read', 'support.manage', 'settings.manage'];
+  }
   if (pathname.startsWith('/settings')) return ['settings.manage', 'dashboard.read'];
   return ['dashboard.read'];
 }

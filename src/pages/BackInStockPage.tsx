@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Bell,
   BellRing,
   CheckCircle2,
   ExternalLink,
   Mail,
   MessageSquare,
+  Radio,
   RefreshCw,
   Search,
   Send,
@@ -19,6 +21,7 @@ import type {
 import { adminApi } from '../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import { Link, useRouter } from '../router';
 import { formatPersianDateTime, toPersianDigits } from '../utils/formatters';
@@ -40,6 +43,8 @@ import {
 const CHANNEL_LABELS: Record<BackInStockChannel, string> = {
   email: 'ایمیل',
   sms: 'پیامک',
+  in_site: 'درون‌سایتی',
+  push: 'اعلان Push',
   both: 'ایمیل و پیامک',
 };
 
@@ -58,6 +63,7 @@ const STATUS_TONES: Record<BackInStockStatus, 'warning' | 'success' | 'neutral'>
 export function BackInStockPage() {
   const { searchParams, navigate } = useRouter();
   const { can, canViewFullPii } = useAuth();
+  const { dispatchEventNotification, sendBulkBroadcast } = useNotifications();
   const { pushToast } = useToast();
 
   const productFilterId = (searchParams.get('productId') || '').trim();
@@ -157,6 +163,23 @@ export function BackInStockPage() {
         channel: row.channel,
         onlyInStock: false,
       });
+      void dispatchEventNotification(
+        {
+          eventType: 'back_in_stock',
+          channels:
+            row.channel === 'both'
+              ? ['in_site', 'email', 'sms']
+              : [row.channel === 'sms' ? 'sms' : row.channel === 'push' ? 'push' : row.channel === 'in_site' ? 'in_site' : 'email', 'in_site'],
+          title: `موجود شدن ${row.productNameFa || row.productId}`,
+          message: `محصول درخواستی شما (${row.productNameFa || row.productId}) هم‌اکنون در فروشگاه موجود شد.`,
+          link: `/back-in-stock?productId=${encodeURIComponent(row.productId)}`,
+          targetUserId: row.userId ?? null,
+          targetUserName: row.customerName ?? null,
+          recipientEmail: row.email ?? null,
+          recipientPhone: row.phone ?? null,
+        },
+        { silentToast: true }
+      );
       pushToast({
         tone: 'success',
         title:
@@ -188,6 +211,18 @@ export function BackInStockPage() {
         onlyInStock: true,
         customMessage: bulkMessage.trim() || undefined,
       });
+      if (res.notifiedCount > 0) {
+        void sendBulkBroadcast({
+          eventType: 'back_in_stock',
+          channels: ['in_site', 'email', 'sms', 'push'],
+          audienceMode: 'selected_users',
+          title: 'موجود شدن کالاهای درخواستی شما',
+          message: bulkMessage.trim() || 'کالای درخواستی شما هم‌اکنون در انبار موجود شد.',
+          link: productFilterId
+            ? `/back-in-stock?productId=${encodeURIComponent(productFilterId)}`
+            : '/back-in-stock',
+        });
+      }
       pushToast({
         tone: res.notifiedCount > 0 ? 'success' : 'info',
         title:
@@ -470,10 +505,14 @@ export function BackInStockPage() {
                         <span className="inline-flex items-center gap-1.5 text-[#52565e]">
                           {row.channel === 'sms' ? (
                             <MessageSquare className="h-3.5 w-3.5 text-[#7c818c]" strokeWidth={1.5} aria-hidden="true" />
+                          ) : row.channel === 'push' ? (
+                            <Radio className="h-3.5 w-3.5 text-[#7c818c]" strokeWidth={1.5} aria-hidden="true" />
+                          ) : row.channel === 'in_site' ? (
+                            <Bell className="h-3.5 w-3.5 text-[#7c818c]" strokeWidth={1.5} aria-hidden="true" />
                           ) : (
                             <Mail className="h-3.5 w-3.5 text-[#7c818c]" strokeWidth={1.5} aria-hidden="true" />
                           )}
-                          <span>{CHANNEL_LABELS[row.channel]}</span>
+                          <span>{CHANNEL_LABELS[row.channel] || row.channel}</span>
                         </span>
                       </td>
 

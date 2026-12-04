@@ -1034,5 +1034,226 @@ test('Phase 5 adminApi handles RBAC/status fallbacks, Q&A 500 fallback, bulk pri
   }
 });
 
+test('adminApi notification center CRUD, preferences, dispatch, bulk broadcast, logs, and push-subscribe', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ pathname: string; method: string; query: string; body?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const parsed = new URL(url, 'http://localhost');
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ pathname: parsed.pathname, method, query: parsed.search, body });
+
+    if (parsed.pathname === '/api/admin/notifications' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          notifications: [
+            {
+              id: 'notif-1',
+              event_type: 'order_created',
+              channel: 'in_site',
+              channels: ['in_site', 'sms'],
+              title: 'ثبت سفارش جدید',
+              description: 'سفارش #AMIR-901 ثبت شد',
+              audience_scope: 'user',
+              is_read: false,
+              created_at: '2026-12-04T10:00:00Z',
+            },
+          ],
+          total: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/notif-1/read' && method === 'PATCH') {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/read-all' && method === 'PATCH') {
+      return new Response(JSON.stringify({ ok: true, updatedCount: 3 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/notif-1' && method === 'DELETE') {
+      return new Response(JSON.stringify({ deleted: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/clear-read' && method === 'DELETE') {
+      return new Response(JSON.stringify({ ok: true, deletedCount: 2 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/preferences' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          preferences: {
+            enabled: true,
+            channels: { inSite: true, sms: true, email: false, push: true },
+            quiet_hours_enabled: true,
+            quiet_hours_start: '23:30',
+            quiet_hours_end: '07:30',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/preferences' && method === 'PUT') {
+      const payload = JSON.parse(body || '{}') as Record<string, unknown>;
+      return new Response(JSON.stringify({ preferences: payload }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/dispatch' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          notification: {
+            id: 'notif-2',
+            event_type: 'payment_success',
+            channel: 'sms',
+            channels: ['in_site', 'sms'],
+            title: 'پرداخت موفق',
+            is_read: false,
+            created_at: '2026-12-04T10:15:00Z',
+          },
+          sent_count: 2,
+          failed_count: 0,
+          channel_results: [
+            { channel: 'in_site', attempted: 1, sent: 1, failed: 0 },
+            { channel: 'sms', attempted: 1, sent: 1, failed: 0 },
+          ],
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/broadcast' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          sent_count: 18,
+          failed_count: 1,
+          channel_results: [
+            { channel: 'in_site', attempted: 10, sent: 10, failed: 0 },
+            { channel: 'email', attempted: 9, sent: 8, failed: 1 },
+          ],
+          message: 'ارسال گروهی انجام شد',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/logs' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          logs: [
+            {
+              id: 'log-1',
+              event_type: 'special_discount',
+              channels: ['in_site', 'email'],
+              audience_mode: 'all_customers',
+              title: 'جشنواره تخفیف',
+              message: '۲۰ درصد تخفیف',
+              recipient_count: 10,
+              sent_count: 18,
+              failed_count: 1,
+              created_at: '2026-12-04T10:20:00Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsed.pathname === '/api/admin/notifications/push-subscribe' && method === 'POST') {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const listed = await adminApi.listAdminNotifications({ scope: 'user', unreadOnly: true });
+    assert.equal(listed.notifications.length, 1);
+    assert.equal(listed.notifications[0].type, 'order_created');
+    assert.deepEqual(listed.notifications[0].channels, ['in_site', 'sms']);
+
+    const readRes = await adminApi.markNotificationRead('notif-1', true);
+    assert.equal(readRes.ok, true);
+
+    const readAllRes = await adminApi.markAllNotificationsRead('user');
+    assert.equal(readAllRes.updatedCount, 3);
+
+    const delRes = await adminApi.deleteNotification('notif-1');
+    assert.equal(delRes.deleted, true);
+
+    const clearRes = await adminApi.clearReadNotifications('user');
+    assert.equal(clearRes.deletedCount, 2);
+
+    const prefs = await adminApi.getNotificationPreferences();
+    assert.equal(prefs.preferences.channels.email, false);
+    assert.equal(prefs.preferences.quietHoursEnabled, true);
+    assert.equal(prefs.preferences.quietHoursStart, '23:30');
+
+    const updatedPrefs = await adminApi.updateNotificationPreferences({
+      ...prefs.preferences,
+      channels: { ...prefs.preferences.channels, email: true },
+    });
+    assert.equal(updatedPrefs.preferences.channels.email, true);
+
+    const dispatched = await adminApi.dispatchNotification({
+      eventType: 'payment_success',
+      channels: ['in_site', 'sms'],
+      title: 'پرداخت موفق',
+      message: 'پرداخت سفارش انجام شد',
+      recipientPhone: '09123456789',
+    });
+    assert.equal(dispatched.sentCount, 2);
+    assert.equal(dispatched.notification?.id, 'notif-2');
+
+    const broadcast = await adminApi.sendBulkBroadcast({
+      eventType: 'special_discount',
+      channels: ['in_site', 'email'],
+      audienceMode: 'all_customers',
+      title: 'جشنواره تخفیف',
+      message: '۲۰ درصد تخفیف',
+    });
+    assert.equal(broadcast.sentCount, 18);
+    assert.equal(broadcast.failedCount, 1);
+
+    const logs = await adminApi.listNotificationLogs();
+    assert.equal(logs.logs.length, 1);
+    assert.equal(logs.logs[0].audienceMode, 'all_customers');
+
+    const pushRes = await adminApi.registerPushSubscription({
+      endpoint: 'https://push.example.ir/sub/123',
+      keys: { p256dh: 'abc', auth: 'def' },
+    });
+    assert.equal(pushRes.ok, true);
+    assert.ok(calls.some((c) => c.pathname === '/api/admin/notifications/broadcast'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+
 
 

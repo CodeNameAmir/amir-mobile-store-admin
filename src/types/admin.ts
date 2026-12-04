@@ -826,7 +826,7 @@ export interface CouponRedemption {
 
 // Back-in-Stock Notifications (Phase 5)
 export type BackInStockStatus = 'pending' | 'notified' | 'cancelled';
-export type BackInStockChannel = 'email' | 'sms' | 'both';
+export type BackInStockChannel = 'email' | 'sms' | 'in_site' | 'push' | 'both';
 
 export interface BackInStockSubscription {
   id: string;
@@ -1132,14 +1132,127 @@ export interface CmsFaqInput {
   isActive: boolean;
 }
 
+export type NotificationEventType =
+  | 'in_site'
+  | 'order_created'
+  | 'payment_success'
+  | 'payment_failed'
+  | 'order_status_changed'
+  | 'order_shipped'
+  | 'order_delivered'
+  | 'price_drop'
+  | 'back_in_stock'
+  | 'special_discount'
+  | 'review_submitted'
+  | 'question_answered';
+
+export type NotificationChannel = 'in_site' | 'sms' | 'email' | 'push';
+
+export interface NotificationChannelConfig {
+  inSite: boolean;
+  sms: boolean;
+  email: boolean;
+  push: boolean;
+}
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  channels: NotificationChannelConfig;
+  events: Record<NotificationEventType, NotificationChannelConfig>;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  browserPushSubscribed: boolean;
+  updatedAt?: string;
+}
+
 export interface AdminNotification {
   id: string;
-  type: string;
+  type: NotificationEventType | string;
+  channel?: NotificationChannel;
+  channels?: NotificationChannel[];
   title: string;
   description?: string | null;
   link?: string | null;
+  targetUserId?: string | null;
+  targetUserName?: string | null;
+  targetEmail?: string | null;
+  targetPhone?: string | null;
+  audienceScope?: 'user' | 'admin' | 'broadcast';
+  metadata?: Record<string, unknown>;
   isRead: boolean;
+  readAt?: string | null;
   createdAt: string;
+}
+
+export type BroadcastAudienceMode =
+  | 'all_customers'
+  | 'selected_users'
+  | 'newsletter'
+  | 'custom_contacts';
+
+export interface NotificationDispatchInput {
+  eventType: NotificationEventType;
+  channels: NotificationChannel[];
+  title: string;
+  message: string;
+  link?: string | null;
+  targetUserId?: string | null;
+  targetUserName?: string | null;
+  recipientEmail?: string | null;
+  recipientPhone?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface BulkBroadcastInput {
+  eventType: NotificationEventType;
+  channels: NotificationChannel[];
+  audienceMode: BroadcastAudienceMode;
+  recipientUserIds?: string[];
+  customEmails?: string[];
+  customPhones?: string[];
+  title: string;
+  message: string;
+  link?: string | null;
+}
+
+export interface NotificationChannelDeliverySummary {
+  channel: NotificationChannel;
+  attempted: number;
+  sent: number;
+  failed: number;
+  note?: string;
+}
+
+export interface NotificationDispatchResult {
+  notification?: AdminNotification;
+  sentCount: number;
+  failedCount: number;
+  channelResults: NotificationChannelDeliverySummary[];
+  message?: string;
+}
+
+export interface NotificationDispatchLog {
+  id: string;
+  eventType: NotificationEventType | string;
+  channels: NotificationChannel[];
+  audienceMode: BroadcastAudienceMode | 'single';
+  title: string;
+  message: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys?: {
+    p256dh?: string;
+    auth?: string;
+  };
+  userAgent?: string;
 }
 
 // Product Reviews (public.product_reviews)

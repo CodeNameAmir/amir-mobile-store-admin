@@ -11,6 +11,7 @@ import type {
 } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError } from '../../services/apiClient';
+import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
 import { formatToman, formatTomanWords, toEnglishDigits, toPersianDigits } from '../../utils/formatters';
 import {
@@ -79,6 +80,7 @@ function makeEmptyCustomLine(): DraftOrderLine {
 
 export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalProps) {
   const { pushToast } = useToast();
+  const { dispatchEventNotification } = useNotifications();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
@@ -104,6 +106,7 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   const [adminNote, setAdminNote] = useState('');
 
   const [items, setItems] = useState<DraftOrderLine[]>([]);
+  const [notifyCustomer, setNotifyCustomer] = useState(true);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -127,6 +130,7 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     setShaparakRef('');
     setAdminNote('');
     setItems([]);
+    setNotifyCustomer(true);
     setProductSearch('');
     setSelectedProductId('');
     setFormErrors({});
@@ -278,10 +282,48 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     setSaving(true);
     try {
       const res = await adminApi.createOrder(payload);
+      const createdCode = res.order?.orderCode || payload.orderCode;
+
+      if (notifyCustomer) {
+        const selectedCustomer = customers.find((c) => c.id === payload.userId);
+        void dispatchEventNotification(
+          {
+            eventType: 'order_created',
+            channels: ['in_site', 'sms', 'email', 'push'],
+            title: `ثبت سفارش #${createdCode}`,
+            message: `${payload.customerName} گرامی، سفارش #${createdCode} به مبلغ ${formatToman(payload.totalAmount)} ثبت شد.`,
+            link: `/orders?orderCode=${encodeURIComponent(createdCode)}`,
+            targetUserId: payload.userId || null,
+            targetUserName: payload.customerName,
+            recipientEmail: selectedCustomer?.email || null,
+            recipientPhone: payload.customerPhone,
+            metadata: { orderCode: createdCode, totalAmount: payload.totalAmount },
+          },
+          { silentToast: true }
+        );
+
+        if (payload.paymentStatus === 'paid') {
+          void dispatchEventNotification(
+            {
+              eventType: 'payment_success',
+              channels: ['in_site', 'sms', 'email', 'push'],
+              title: `تایید پرداخت سفارش #${createdCode}`,
+              message: `پرداخت مبلغ ${formatToman(payload.totalAmount)} برای سفارش #${createdCode} با موفقیت ثبت شد.`,
+              link: `/orders?orderCode=${encodeURIComponent(createdCode)}`,
+              targetUserId: payload.userId || null,
+              targetUserName: payload.customerName,
+              recipientEmail: selectedCustomer?.email || null,
+              recipientPhone: payload.customerPhone,
+            },
+            { silentToast: true }
+          );
+        }
+      }
+
       pushToast({
         tone: 'success',
         title: 'سفارش دستی با موفقیت ثبت شد',
-        description: `کد سفارش #${res.order?.orderCode || payload.orderCode}`,
+        description: `کد سفارش #${createdCode}`,
       });
       await onCreated(res.order);
       onClose();
@@ -748,6 +790,16 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             </p>
           </div>
         </div>
+
+        <label className="inline-flex items-center gap-2 text-xs text-[#111315] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={notifyCustomer}
+            onChange={(e) => setNotifyCustomer(e.target.checked)}
+            className="h-4 w-4 rounded border-black/[0.2] accent-[#0f49bd]"
+          />
+          <span>ارسال اعلان ثبت سفارش و وضعیت پرداخت به مشتری</span>
+        </label>
       </form>
     </Modal>
   );

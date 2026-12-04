@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, LogOut, ShieldCheck, Sliders, Store, Truck } from 'lucide-react';
+import { Bell, KeyRound, LogOut, ShieldCheck, Sliders, Store, Truck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useRouter } from '../router';
@@ -16,11 +16,14 @@ import { RoleTag } from '../components/ui/StatusBadge';
 import { RbacRolesPanel } from '../components/rbac/RbacRolesPanel';
 import { StoreSettingsPanel } from '../components/settings/StoreSettingsPanel';
 import { ShippingSettingsTab } from '../components/settings/ShippingSettingsTab';
+import { NotificationPreferencesTab } from '../components/notifications/NotificationPreferencesTab';
 
-type SettingsTab = 'account' | 'store' | 'shipping';
+type SettingsTab = 'account' | 'store' | 'shipping' | 'notifications';
 
 function resolveSettingsTab(tabParam: string | null): SettingsTab {
-  if (tabParam === 'store' || tabParam === 'shipping') return tabParam;
+  if (tabParam === 'store' || tabParam === 'shipping' || tabParam === 'notifications') {
+    return tabParam;
+  }
   return 'account';
 }
 
@@ -206,6 +209,24 @@ export function SettingsPage() {
             <Truck className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
             <span>روش‌های ارسال</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'notifications'}
+            onClick={() => {
+              setActiveTab('notifications');
+              navigate('/settings?tab=notifications', { replace: true });
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 ${
+              activeTab === 'notifications'
+                ? 'bg-white text-[#111315] shadow-[0_1px_2px_rgba(17,19,21,0.06)] font-semibold'
+                : 'text-[#52565e] hover:text-[#111315]'
+            }`}
+          >
+            <Bell className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>تنظیمات اعلان‌ها</span>
+          </button>
         </div>
       </div>
 
@@ -213,6 +234,8 @@ export function SettingsPage() {
         <StoreSettingsPanel />
       ) : activeTab === 'shipping' ? (
         <ShippingSettingsTab />
+      ) : activeTab === 'notifications' ? (
+        <NotificationPreferencesTab />
       ) : (
         <>
       {/* Admin Profile Summary */}

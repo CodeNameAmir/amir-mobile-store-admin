@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  Bell,
   CheckCircle2,
   CreditCard,
   Download,
@@ -15,6 +16,7 @@ import type {
 import { adminApi } from '../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import {
   buildCsv,
@@ -58,6 +60,7 @@ const RECON_TONE: Record<PaymentReconciliationStatus, 'neutral' | 'success' | 'd
 
 export function PaymentsPage() {
   const { can } = useAuth();
+  const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
   const canRefundOrReconcile = can('payments.refund');
@@ -131,6 +134,19 @@ export function PaymentsPage() {
     try {
       const res = await adminApi.reconcilePayment(tx.id, nextStatus);
       setPayments((prev) => prev.map((item) => (item.id === tx.id ? res.payment : item)));
+      if (nextStatus === 'matched' && res.payment.status === 'paid') {
+        void dispatchEventNotification(
+          {
+            eventType: 'payment_success',
+            channels: ['in_site', 'sms', 'email', 'push'],
+            title: `تایید پرداخت سفارش #${tx.orderCode}`,
+            message: `پرداخت مبلغ ${formatToman(tx.amountToman)} برای سفارش #${tx.orderCode} تایید و تطبیق شد.`,
+            link: `/orders?orderCode=${encodeURIComponent(tx.orderCode)}`,
+            metadata: { orderCode: tx.orderCode, paymentId: tx.id, amountToman: tx.amountToman },
+          },
+          { silentToast: true }
+        );
+      }
       pushToast({
         tone: 'success',
         title: 'وضعیت مغایرت‌گیری به‌روزرسانی شد',
@@ -145,6 +161,34 @@ export function PaymentsPage() {
     } finally {
       setReconcilingId(null);
     }
+  };
+
+  const handleNotifyPaymentStatus = async (tx: PaymentTransaction) => {
+    const isSuccess = tx.status === 'paid';
+    const eventType = isSuccess ? 'payment_success' : 'payment_failed';
+    const title = isSuccess
+      ? `تایید پرداخت سفارش #${tx.orderCode}`
+      : `پرداخت ناموفق سفارش #${tx.orderCode}`;
+    const message = isSuccess
+      ? `پرداخت مبلغ ${formatToman(tx.amountToman)} برای سفارش #${tx.orderCode} (رهگیری ${tx.shaparakRef || tx.authority || 'درگاه'}) با موفقیت تایید شد.`
+      : `تراکنش مبلغ ${formatToman(tx.amountToman)} برای سفارش #${tx.orderCode} ناموفق یا ناتمام بود. لطفاً مجدداً پرداخت کنید.`;
+
+    await dispatchEventNotification(
+      {
+        eventType,
+        channels: ['in_site', 'sms', 'email', 'push'],
+        title,
+        message,
+        link: `/orders?orderCode=${encodeURIComponent(tx.orderCode)}`,
+        metadata: { orderCode: tx.orderCode, paymentId: tx.id, status: tx.status },
+      },
+      { silentToast: true }
+    );
+    pushToast({
+      tone: 'success',
+      title: isSuccess ? 'اعلان پرداخت موفق ارسال شد' : 'اعلان پرداخت ناموفق ارسال شد',
+      description: `سفارش ${tx.orderCode}`,
+    });
   };
 
   const openRefundModal = (tx: PaymentTransaction) => {
@@ -416,6 +460,23 @@ export function PaymentsPage() {
                                 }
                               >
                                 استرداد وجه
+                              </Button>
+                            )}
+                            {(tx.status === 'paid' || tx.status === 'failed' || tx.status === 'pending') && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void handleNotifyPaymentStatus(tx)}
+                                icon={
+                                  <Bell
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={1.5}
+                                    aria-hidden="true"
+                                  />
+                                }
+                              >
+                                {tx.status === 'paid' ? 'اعلان تایید' : 'اعلان خطای پرداخت'}
                               </Button>
                             )}
                           </div>

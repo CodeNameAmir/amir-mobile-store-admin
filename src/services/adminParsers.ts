@@ -28,6 +28,13 @@ import type {
   ImeiDeviceRecord,
   ImeiDeviceStatus,
   NewsletterSubscriber,
+  NotificationChannel,
+  NotificationChannelConfig,
+  NotificationChannelDeliverySummary,
+  NotificationDispatchLog,
+  NotificationDispatchResult,
+  NotificationEventType,
+  NotificationPreferences,
   OrderItem,
   OrderPaymentStatus,
   OrderRecord,
@@ -71,6 +78,11 @@ import type {
   WarehouseStockItem,
   WarrantyItem,
 } from '../types/admin';
+import {
+  createDefaultNotificationPreferences,
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_EVENT_TYPES,
+} from '../utils/notifications';
 import { ApiError } from './apiClient';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1047,7 +1059,9 @@ export function normalizeBackInStockSubscription(
 
   const chRaw = toStringSafe(row.channel, 'email').toLowerCase();
   const channel: BackInStockChannel =
-    chRaw === 'sms' || chRaw === 'both' ? chRaw : 'email';
+    chRaw === 'sms' || chRaw === 'both' || chRaw === 'in_site' || chRaw === 'push'
+      ? chRaw
+      : 'email';
 
   const stRaw = toStringSafe(row.status, 'pending').toLowerCase();
   const status: BackInStockStatus =
@@ -1415,16 +1429,174 @@ export function normalizeCmsFaq(raw: unknown, idx = 0): CmsFaq {
   };
 }
 
+function parseNotificationChannel(raw: unknown): NotificationChannel {
+  const clean = toStringSafe(raw, 'in_site').toLowerCase();
+  if (clean === 'sms' || clean === 'email' || clean === 'push' || clean === 'in_site') {
+    return clean;
+  }
+  return 'in_site';
+}
+
+function parseNotificationChannelArray(raw: unknown, fallback?: NotificationChannel): NotificationChannel[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string' && raw.trim()
+      ? raw.split(',').map((s) => s.trim())
+      : [];
+  const result: NotificationChannel[] = [];
+  for (const item of list) {
+    const ch = parseNotificationChannel(item);
+    if (!result.includes(ch)) result.push(ch);
+  }
+  if (result.length === 0 && fallback) {
+    result.push(fallback);
+  }
+  return result.length > 0 ? result : ['in_site'];
+}
+
 export function normalizeAdminNotification(raw: unknown, idx = 0): AdminNotification {
   const row = isRecord(raw) ? raw : {};
+  const channel = parseNotificationChannel(row.channel);
+  const channels = parseNotificationChannelArray(row.channels, channel);
+  const scopeRaw = toStringSafe(row.audienceScope ?? row.audience_scope, 'user').toLowerCase();
+  const audienceScope =
+    scopeRaw === 'admin' || scopeRaw === 'broadcast' ? scopeRaw : 'user';
   return {
     id: toStringSafe(row.id, `notif-${idx + 1}`),
-    type: toStringSafe(row.type, 'system'),
+    type: toStringSafe(row.type ?? row.eventType ?? row.event_type, 'in_site'),
+    channel,
+    channels,
     title: toStringSafe(row.title, ''),
-    description: toOptionalString(row.description),
-    link: toOptionalString(row.link),
+    description: toOptionalString(row.description ?? row.message ?? row.body),
+    link: toOptionalString(row.link ?? row.linkUrl ?? row.link_url),
+    targetUserId: toOptionalString(row.targetUserId ?? row.target_user_id ?? row.userId ?? row.user_id),
+    targetUserName: toOptionalString(row.targetUserName ?? row.target_user_name ?? row.customerName ?? row.customer_name),
+    targetEmail: toOptionalString(row.targetEmail ?? row.target_email ?? row.recipientEmail ?? row.recipient_email),
+    targetPhone: toOptionalString(row.targetPhone ?? row.target_phone ?? row.recipientPhone ?? row.recipient_phone),
+    audienceScope,
+    metadata: isRecord(row.metadata) ? row.metadata : undefined,
     isRead: toBooleanSafe(row.isRead ?? row.is_read, false),
-    createdAt: toStringSafe(row.createdAt ?? row.created_at, ''),
+    readAt: toOptionalString(row.readAt ?? row.read_at),
+    createdAt: toStringSafe(row.createdAt ?? row.created_at, new Date().toISOString()),
+  };
+}
+
+function normalizeChannelConfig(
+  raw: unknown,
+  fallback: NotificationChannelConfig
+): NotificationChannelConfig {
+  if (!isRecord(raw)) return { ...fallback };
+  return {
+    inSite: toBooleanSafe(raw.inSite ?? raw.in_site, fallback.inSite),
+    sms: toBooleanSafe(raw.sms, fallback.sms),
+    email: toBooleanSafe(raw.email, fallback.email),
+    push: toBooleanSafe(raw.push, fallback.push),
+  };
+}
+
+export function normalizeNotificationPreferences(raw: unknown): NotificationPreferences {
+  const defaults = createDefaultNotificationPreferences();
+  const root = isRecord(raw)
+    ? isRecord(raw.preferences)
+      ? raw.preferences
+      : isRecord(raw.data)
+        ? raw.data
+        : raw
+    : {};
+
+  const eventsRaw = isRecord(root.events) ? root.events : {};
+  const events = { ...defaults.events };
+  for (const eventType of NOTIFICATION_EVENT_TYPES) {
+    events[eventType] = normalizeChannelConfig(
+      eventsRaw[eventType],
+      defaults.events[eventType]
+    );
+  }
+
+  return {
+    enabled: toBooleanSafe(root.enabled, defaults.enabled),
+    channels: normalizeChannelConfig(root.channels, defaults.channels),
+    events,
+    quietHoursEnabled: toBooleanSafe(
+      root.quietHoursEnabled ?? root.quiet_hours_enabled,
+      defaults.quietHoursEnabled
+    ),
+    quietHoursStart: toStringSafe(
+      root.quietHoursStart ?? root.quiet_hours_start,
+      defaults.quietHoursStart
+    ),
+    quietHoursEnd: toStringSafe(
+      root.quietHoursEnd ?? root.quiet_hours_end,
+      defaults.quietHoursEnd
+    ),
+    browserPushSubscribed: toBooleanSafe(
+      root.browserPushSubscribed ?? root.browser_push_subscribed,
+      defaults.browserPushSubscribed
+    ),
+    updatedAt: toOptionalString(root.updatedAt ?? root.updated_at) ?? undefined,
+  };
+}
+
+export function normalizeNotificationDispatchResult(raw: unknown): NotificationDispatchResult {
+  const row = isRecord(raw) ? raw : {};
+  const rawChannelResults = Array.isArray(row.channelResults ?? row.channel_results)
+    ? ((row.channelResults ?? row.channel_results) as unknown[])
+    : [];
+  const channelResults: NotificationChannelDeliverySummary[] = rawChannelResults
+    .map((entry): NotificationChannelDeliverySummary | null => {
+      if (!isRecord(entry)) return null;
+      const ch = toStringSafe(entry.channel, 'in_site').toLowerCase();
+      const channel: NotificationChannel = NOTIFICATION_CHANNELS.includes(
+        ch as NotificationChannel
+      )
+        ? (ch as NotificationChannel)
+        : 'in_site';
+      return {
+        channel,
+        attempted: Math.max(0, Math.floor(toFiniteNumber(entry.attempted, 0))),
+        sent: Math.max(0, Math.floor(toFiniteNumber(entry.sent, 0))),
+        failed: Math.max(0, Math.floor(toFiniteNumber(entry.failed, 0))),
+        note: toOptionalString(entry.note) ?? undefined,
+      };
+    })
+    .filter((entry): entry is NotificationChannelDeliverySummary => entry !== null);
+
+  return {
+    notification: isRecord(row.notification)
+      ? normalizeAdminNotification(row.notification)
+      : undefined,
+    sentCount: Math.max(0, Math.floor(toFiniteNumber(row.sentCount ?? row.sent_count, 0))),
+    failedCount: Math.max(0, Math.floor(toFiniteNumber(row.failedCount ?? row.failed_count, 0))),
+    channelResults,
+    message: toOptionalString(row.message) ?? undefined,
+  };
+}
+
+export function normalizeNotificationDispatchLog(
+  raw: unknown,
+  idx = 0
+): NotificationDispatchLog {
+  const row = isRecord(raw) ? raw : {};
+  const audRaw = toStringSafe(row.audienceMode ?? row.audience_mode, 'single');
+  const audienceMode =
+    audRaw === 'all_customers' ||
+    audRaw === 'selected_users' ||
+    audRaw === 'newsletter' ||
+    audRaw === 'custom_contacts'
+      ? audRaw
+      : 'single';
+  return {
+    id: toStringSafe(row.id, `nlog-${idx + 1}`),
+    eventType: toStringSafe(row.eventType ?? row.event_type, 'in_site') as NotificationEventType,
+    channels: parseNotificationChannelArray(row.channels, 'in_site'),
+    audienceMode,
+    title: toStringSafe(row.title, ''),
+    message: toStringSafe(row.message ?? row.body, ''),
+    recipientCount: Math.max(0, Math.floor(toFiniteNumber(row.recipientCount ?? row.recipient_count, 0))),
+    sentCount: Math.max(0, Math.floor(toFiniteNumber(row.sentCount ?? row.sent_count, 0))),
+    failedCount: Math.max(0, Math.floor(toFiniteNumber(row.failedCount ?? row.failed_count, 0))),
+    createdBy: toOptionalString(row.createdBy ?? row.created_by),
+    createdAt: toStringSafe(row.createdAt ?? row.created_at, new Date().toISOString()),
   };
 }
 

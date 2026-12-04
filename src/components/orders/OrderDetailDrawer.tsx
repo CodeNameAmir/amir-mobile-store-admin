@@ -49,7 +49,12 @@ interface OrderDetailDrawerProps {
   onClose: () => void;
   onUpdateOrder: (
     orderCode: string,
-    payload: { status: OrderStatus; adminNote: string; trackingCode?: string | null },
+    payload: {
+      status: OrderStatus;
+      adminNote: string;
+      trackingCode?: string | null;
+      notifyCustomer?: boolean;
+    },
     orderId?: string
   ) => Promise<void>;
   onCancelOrder?: (
@@ -73,6 +78,7 @@ export function OrderDetailDrawer({
   const [status, setStatus] = useState<string>('preparing');
   const [trackingCode, setTrackingCode] = useState('');
   const [adminNote, setAdminNote] = useState('');
+  const [notifyCustomer, setNotifyCustomer] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [revealPii, setRevealPii] = useState(false);
@@ -96,6 +102,7 @@ export function OrderDetailDrawer({
     setStatus(order.status || 'preparing');
     setTrackingCode(order.trackingCode || '');
     setAdminNote(order.adminNote || '');
+    setNotifyCustomer(true);
     setRevealPii(false);
     setCancelReason('');
     setRestoreStock(true);
@@ -130,6 +137,7 @@ export function OrderDetailDrawer({
           status: targetStatus,
           adminNote: adminNote.trim(),
           trackingCode: trackingCode.trim() ? trackingCode.trim() : null,
+          notifyCustomer,
         },
         order.id
       );
@@ -673,6 +681,17 @@ export function OrderDetailDrawer({
                   className="w-full p-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] leading-5 focus:outline-none focus:border-[#0f49bd] disabled:bg-[#f1f2f4]"
                 />
               </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-[#111315] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifyCustomer}
+                  disabled={!canUpdate || isTerminalReadonly}
+                  onChange={(e) => setNotifyCustomer(e.target.checked)}
+                  className="h-4 w-4 rounded border-black/[0.2] accent-[#0f49bd]"
+                />
+                <span>ارسال اعلان تغییر وضعیت / ارسال / تحویل به مشتری</span>
+              </label>
             </form>
 
             {/* Order Cancellation & Stock Restore */}

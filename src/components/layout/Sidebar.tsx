@@ -2,6 +2,7 @@ import {
   Award,
   BarChart3,
   Barcode,
+  Bell,
   BellRing,
   Boxes,
   ClipboardList,
@@ -24,7 +25,9 @@ import {
 } from 'lucide-react';
 import { Link, useRouter } from '../../router';
 import { useAuth } from '../../context/AuthContext';
+import { useNotifications } from '../../context/NotificationContext';
 import { STOREFRONT_URL } from '../../config/env';
+import { toPersianDigits } from '../../utils/formatters';
 import type { AdminPermission } from '../../utils/permissions';
 
 interface NavItem {
@@ -60,6 +63,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'کاربران و سامانه',
     items: [
       { to: '/customers', label: 'مشتریان و دسترسی‌ها', icon: Users, permissions: ['customers.read', 'admins.manage'] },
+      { to: '/notifications', label: 'مرکز اعلان‌ها و پیام‌رسانی', icon: Bell, permissions: ['dashboard.read', 'support.manage', 'settings.manage'] },
       { to: '/support', label: 'پشتیبانی، نظرات و پرسش', icon: MessageSquare, permissions: ['support.manage'] },
       { to: '/home-slides', label: 'اسلایدر صفحه اصلی', icon: GalleryHorizontalEnd, permissions: ['content.manage'] },
       { to: '/content', label: 'مدیریت محتوا و سئو', icon: FileText, permissions: ['content.manage'] },
@@ -78,6 +82,7 @@ interface SidebarProps {
 export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const { pathname } = useRouter();
   const { user, canAny, logout } = useAuth();
+  const { unreadCount } = useNotifications();
 
   const renderContent = (isMobile: boolean) => (
     <div className="flex h-full flex-col bg-white border-l border-black/[0.08]">
@@ -149,7 +154,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
                         aria-hidden="true"
                       />
                     </span>
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1">{item.label}</span>
+                    {item.to === '/notifications' && unreadCount > 0 && (
+                      <span className="text-[11px] font-mono font-medium text-[#0f49bd] tabular-nums-fa">
+                        {toPersianDigits(unreadCount)}
+                      </span>
+                    )}
                   </Link>
                 );
               })}

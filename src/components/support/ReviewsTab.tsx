@@ -3,6 +3,7 @@ import { Check, MessageCircle, RefreshCw, Search, ShieldCheck, Star, Trash2, X }
 import type { ProductReview } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
+import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
 import { formatPersianDateTime, toPersianDigits } from '../../utils/formatters';
 import { Card } from '../ui/Card';
@@ -18,6 +19,7 @@ import {
 } from '../ui/StateViews';
 
 export function ReviewsTab() {
+  const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
   const [search, setSearch] = useState('');
@@ -78,6 +80,21 @@ export function ReviewsTab() {
         verified: Boolean(review.verified),
       });
       setItems((prev) => prev.map((r) => (r.id === review.id ? res.review : r)));
+      if (res.review.isApproved) {
+        void dispatchEventNotification(
+          {
+            eventType: 'review_submitted',
+            channels: ['in_site', 'email', 'push'],
+            title: `ثبت و انتشار دیدگاه شما درباره ${res.review.productNameFa || res.review.productId}`,
+            message: `دیدگاه کاربر «${res.review.author}» با امتیاز ${toPersianDigits(res.review.rating)} از ۵ بررسی و منتشر شد.`,
+            link: '/support?tab=reviews',
+            targetUserId: res.review.authorUserId ?? null,
+            targetUserName: res.review.author,
+            metadata: { reviewId: res.review.id, productId: res.review.productId },
+          },
+          { silentToast: true }
+        );
+      }
       pushToast({
         tone: 'success',
         title: res.review.isApproved ? 'دیدگاه تایید و منتشر شد' : 'انتشار دیدگاه لغو شد',

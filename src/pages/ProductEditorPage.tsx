@@ -34,6 +34,7 @@ import { adminApi } from '../services/adminApi';
 import { getCachedValue, setCachedValue } from '../services/adminCache';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
 import { useRouter } from '../router';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import {
   BRAND_OPTIONS,
@@ -47,6 +48,7 @@ import {
   toPersianDigits,
   validateProductInput,
 } from '../utils/formatters';
+import { buildPriceDropEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { PriceInput } from '../components/ui/PriceInput';
@@ -198,6 +200,7 @@ type EditorTab = 'general' | 'variants' | 'attributes';
 export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
   const isEdit = mode === 'edit';
   const { navigate, searchParams } = useRouter();
+  const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
   const initialTab = searchParams.get('tab');
@@ -633,9 +636,53 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
     setSubmitting(true);
     try {
       if (isEdit) {
+        const previousProduct = loadedProduct;
         const res = await adminApi.updateProduct(cleaned.id, cleaned);
         setCachedValue(`product:${res.product.id}`, res.product);
         setLoadedProduct(res.product);
+
+        if (previousProduct && res.product.price < previousProduct.price) {
+          const dropInfo = buildPriceDropEventMessage({
+            productName: res.product.nameFa,
+            oldPrice: previousProduct.price,
+            newPrice: res.product.price,
+          });
+          void dispatchEventNotification(
+            {
+              eventType: 'price_drop',
+              channels: ['in_site', 'email', 'push'],
+              title: dropInfo.title,
+              message: dropInfo.message,
+              link: `/products/edit?id=${encodeURIComponent(res.product.id)}`,
+              metadata: {
+                productId: res.product.id,
+                oldPrice: previousProduct.price,
+                newPrice: res.product.price,
+              },
+            },
+            { silentToast: true }
+          );
+        }
+
+        if (
+          previousProduct &&
+          (!previousProduct.inStock || previousProduct.stockCount <= 0) &&
+          res.product.inStock &&
+          res.product.stockCount > 0
+        ) {
+          void dispatchEventNotification(
+            {
+              eventType: 'back_in_stock',
+              channels: ['in_site', 'sms', 'email', 'push'],
+              title: `موجود شدن ${res.product.nameFa}`,
+              message: `کالای «${res.product.nameFa}» مجدداً موجود شد (${toPersianDigits(res.product.stockCount)} عدد).`,
+              link: `/back-in-stock?productId=${encodeURIComponent(res.product.id)}`,
+              metadata: { productId: res.product.id, stockCount: res.product.stockCount },
+            },
+            { silentToast: true }
+          );
+        }
+
         pushToast({
           tone: 'success',
           title: 'تغییرات کامل محصول ذخیره شد',

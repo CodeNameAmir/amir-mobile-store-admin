@@ -22,6 +22,7 @@ import type {
 } from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
+import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import {
   COUPON_TYPE_LABELS,
@@ -71,6 +72,7 @@ function toDateTimeLocalValue(iso?: string | null): string {
 }
 
 export function CouponsPage() {
+  const { sendBulkBroadcast } = useNotifications();
   const { pushToast } = useToast();
 
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
@@ -85,6 +87,7 @@ export function CouponsPage() {
   const [form, setForm] = useState<CouponInput>(EMPTY_COUPON);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [notifySpecialDiscount, setNotifySpecialDiscount] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<CouponItem | null>(null);
@@ -153,6 +156,7 @@ export function CouponsPage() {
   const openCreateModal = () => {
     setEditingCode(null);
     setForm(EMPTY_COUPON);
+    setNotifySpecialDiscount(false);
     setUserPickerSearch('');
     setFormErrors({});
     setServerError(null);
@@ -292,6 +296,24 @@ export function CouponsPage() {
         });
       } else {
         await adminApi.createCoupon(cleaned);
+        if (notifySpecialDiscount && cleaned.isActive) {
+          const benefitText =
+            cleaned.discountType === 'percent'
+              ? `${toPersianDigits(cleaned.discountValue)}٪`
+              : formatToman(cleaned.discountValue);
+          void sendBulkBroadcast({
+            eventType: 'special_discount',
+            channels: ['in_site', 'email', 'push'],
+            audienceMode:
+              (cleaned.allowedUserIds?.length ?? 0) > 0 ? 'selected_users' : 'all_customers',
+            recipientUserIds: cleaned.allowedUserIds,
+            title: `تخفیف ویژه با کد ${cleaned.code}`,
+            message:
+              cleaned.descriptionFa ||
+              `کد تخفیف ${cleaned.code} با امتیاز ${benefitText} تخفیف در فروشگاه موبایل امیر فعال شد.`,
+            link: '/coupons',
+          });
+        }
         pushToast({
           tone: 'success',
           title: 'کد تخفیف جدید ثبت شد',
@@ -433,6 +455,24 @@ export function CouponsPage() {
         );
         return;
       }
+
+      void sendBulkBroadcast({
+        eventType: 'special_discount',
+        channels: ['in_site', 'push'],
+        audienceMode:
+          emailRecipientMode === 'newsletter'
+            ? 'newsletter'
+            : emailRecipientMode === 'selected' || emailRecipientMode === 'targeted'
+              ? 'selected_users'
+              : emailRecipientMode === 'custom'
+                ? 'custom_contacts'
+                : 'all_customers',
+        recipientUserIds: targetUserIds,
+        customEmails,
+        title: emailSubject.trim(),
+        message: emailMessage.trim(),
+        link: '/coupons',
+      });
 
       pushToast({
         tone: failedCount > 0 ? 'warning' : 'success',
@@ -1031,6 +1071,14 @@ export function CouponsPage() {
                 onChange={(val) => setForm((p) => ({ ...p, isActive: val }))}
                 label="کد تخفیف فعال و قابل استفاده در تسویه حساب"
               />
+              {!editingCode && (
+                <SwitchToggle
+                  id="cp-notify-special"
+                  checked={notifySpecialDiscount}
+                  onChange={setNotifySpecialDiscount}
+                  label="ارسال اعلان تخفیف ویژه به کاربران پس از ثبت کد"
+                />
+              )}
             </div>
           </div>
         </form>

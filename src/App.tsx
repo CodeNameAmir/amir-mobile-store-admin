@@ -1,4 +1,5 @@
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { NotificationProvider } from './context/NotificationContext';
 import { ToastProvider } from './context/ToastContext';
 import { RouterProvider, useRouter } from './router';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
@@ -23,6 +24,7 @@ import { ContentHubPage } from './pages/ContentHubPage';
 import { HomeSlidesPage } from './pages/HomeSlidesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { BackInStockPage } from './pages/BackInStockPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function AppRoutes() {
@@ -89,6 +91,8 @@ function AppRoutes() {
       content = <AuditLogsPage />;
     } else if (pathname === '/settings') {
       content = <SettingsPage />;
+    } else if (pathname === '/notifications') {
+      content = <NotificationsPage />;
     }
     screen = <ProtectedRoute>{content}</ProtectedRoute>;
   }
@@ -110,8 +114,10 @@ export default function App() {
       <RouterProvider>
         <ToastProvider>
           <AuthProvider>
-            <AppRoutes />
-            <ToastContainer />
+            <NotificationProvider>
+              <AppRoutes />
+              <ToastContainer />
+            </NotificationProvider>
           </AuthProvider>
         </ToastProvider>
       </RouterProvider>

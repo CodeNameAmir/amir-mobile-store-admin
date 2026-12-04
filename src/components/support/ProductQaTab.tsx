@@ -3,6 +3,7 @@ import { HelpCircle, MessageSquarePlus, RefreshCw, Search, Trash2 } from 'lucide
 import type { ProductQuestion } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
+import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
 import { formatPersianDateTime } from '../../utils/formatters';
 import { Card } from '../ui/Card';
@@ -19,6 +20,7 @@ import {
 } from '../ui/StateViews';
 
 export function ProductQaTab() {
+  const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
   const [search, setSearch] = useState('');
@@ -98,6 +100,18 @@ export function ProductQaTab() {
         isPublished: publishOnSave,
       });
       setItems((prev) => prev.map((q) => (q.id === answerTarget.id ? res.question : q)));
+      void dispatchEventNotification(
+        {
+          eventType: 'question_answered',
+          channels: ['in_site', 'email', 'sms', 'push'],
+          title: `پاسخ به پرسش شما درباره ${answerTarget.productNameFa || answerTarget.productId}`,
+          message: `پرسش شما از سوی کارشناسان پاسخ داده شد: ${answerText.trim()}`,
+          link: '/support?tab=qa',
+          targetUserName: answerTarget.authorName,
+          metadata: { questionId: answerTarget.id, productId: answerTarget.productId },
+        },
+        { silentToast: true }
+      );
       pushToast({
         tone: 'success',
         title: 'پاسخ پرسش ثبت شد',

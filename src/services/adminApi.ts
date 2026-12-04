@@ -11,6 +11,7 @@ import type {
   BrandId,
   BrandInput,
   BrandItem,
+  BulkBroadcastInput,
   BulkProductActionInput,
   BulkProductActionResult,
   CategoryInput,
@@ -34,6 +35,10 @@ import type {
   ImeiDeviceStatus,
   ManualOrderInput,
   NewsletterSubscriber,
+  NotificationDispatchInput,
+  NotificationDispatchLog,
+  NotificationDispatchResult,
+  NotificationPreferences,
   OrderRecord,
   OrderReturnRecord,
   OrderReturnStatus,
@@ -56,6 +61,7 @@ import type {
   PurchaseOrder,
   PurchaseOrderInput,
   PurchaseOrderStatus,
+  PushSubscriptionPayload,
   RbacRole,
   SendCouponEmailInput,
   SendCouponEmailResult,
@@ -105,6 +111,9 @@ import {
   normalizeHomeHeroSlide,
   normalizeImeiDevice,
   normalizeNewsletterSubscriber,
+  normalizeNotificationDispatchLog,
+  normalizeNotificationDispatchResult,
+  normalizeNotificationPreferences,
   normalizeOrder,
   normalizeOrderReturn,
   normalizePaymentTransaction,
@@ -2310,22 +2319,139 @@ export const adminApi = {
     return res;
   },
 
-  async listAdminNotifications(): Promise<{ notifications: AdminNotification[] }> {
-    const raw = await requestJson<unknown>('/api/admin/notifications');
-    const { items } = parseListWithTotal(
+  async listAdminNotifications(params?: {
+    scope?: 'all' | 'user' | 'admin' | 'broadcast';
+    eventType?: string;
+    channel?: string;
+    unreadOnly?: boolean;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{ notifications: AdminNotification[]; total?: number }> {
+    const qs = params
+      ? buildQueryString({
+          scope: params.scope && params.scope !== 'all' ? params.scope : undefined,
+          eventType: params.eventType && params.eventType !== 'all' ? params.eventType : undefined,
+          channel: params.channel && params.channel !== 'all' ? params.channel : undefined,
+          unreadOnly: params.unreadOnly ? 'true' : undefined,
+          search: params.search || undefined,
+          page: params.page,
+          pageSize: params.pageSize,
+        })
+      : '';
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/notifications${qs}`, method: 'GET' },
+      { path: `/api/notifications${qs}`, method: 'GET' },
+    ]);
+    const { items, total } = parseListWithTotal(
       raw,
       ['notifications'],
       normalizeAdminNotification,
       'پاسخ سرور برای اعلانات معتبر نیست.'
     );
-    return { notifications: items };
+    return { notifications: items, total };
   },
 
-  async markNotificationRead(id: string): Promise<{ ok: boolean }> {
-    return requestJson<{ ok: boolean }>(
-      `/api/admin/notifications/${encodeURIComponent(id)}/read`,
-      { method: 'PATCH' }
+  async markNotificationRead(id: string, isRead = true): Promise<{ ok: boolean }> {
+    const encoded = encodeURIComponent(id);
+    const body = JSON.stringify({ isRead });
+    return requestWithRouteFallbacks<{ ok: boolean }>([
+      { path: `/api/admin/notifications/${encoded}/read`, method: 'PATCH', body },
+      { path: `/api/notifications/${encoded}/read`, method: 'PATCH', body },
+    ]);
+  },
+
+  async markAllNotificationsRead(scope?: 'all' | 'user' | 'admin'): Promise<{ ok: boolean; updatedCount?: number }> {
+    const body = JSON.stringify({ scope: scope || 'all' });
+    return requestWithRouteFallbacks<{ ok: boolean; updatedCount?: number }>([
+      { path: '/api/admin/notifications/read-all', method: 'PATCH', body },
+      { path: '/api/admin/notifications/read-all', method: 'POST', body },
+      { path: '/api/notifications/read-all', method: 'PATCH', body },
+    ]);
+  },
+
+  async deleteNotification(id: string): Promise<{ deleted?: boolean; ok?: boolean }> {
+    const encoded = encodeURIComponent(id);
+    return requestWithRouteFallbacks<{ deleted?: boolean; ok?: boolean }>([
+      { path: `/api/admin/notifications/${encoded}`, method: 'DELETE' },
+      { path: `/api/notifications/${encoded}`, method: 'DELETE' },
+    ]);
+  },
+
+  async clearReadNotifications(scope?: 'all' | 'user' | 'admin'): Promise<{ deletedCount?: number; ok?: boolean }> {
+    const qs = scope && scope !== 'all' ? buildQueryString({ scope }) : '';
+    return requestWithRouteFallbacks<{ deletedCount?: number; ok?: boolean }>([
+      { path: `/api/admin/notifications/clear-read${qs}`, method: 'DELETE' },
+      { path: `/api/notifications/clear-read${qs}`, method: 'DELETE' },
+    ]);
+  },
+
+  async getNotificationPreferences(): Promise<{ preferences: NotificationPreferences }> {
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/notifications/preferences', method: 'GET' },
+      { path: '/api/notifications/preferences', method: 'GET' },
+    ]);
+    return { preferences: normalizeNotificationPreferences(raw) };
+  },
+
+  async updateNotificationPreferences(
+    preferences: NotificationPreferences
+  ): Promise<{ preferences: NotificationPreferences }> {
+    const body = JSON.stringify(preferences);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/notifications/preferences', method: 'PUT', body },
+      { path: '/api/admin/notifications/preferences', method: 'PATCH', body },
+      { path: '/api/notifications/preferences', method: 'PUT', body },
+    ]);
+    return { preferences: normalizeNotificationPreferences(raw) };
+  },
+
+  async dispatchNotification(
+    payload: NotificationDispatchInput
+  ): Promise<NotificationDispatchResult> {
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/notifications/dispatch', method: 'POST', body },
+      { path: '/api/admin/notifications', method: 'POST', body },
+    ]);
+    invalidateCachePrefix('audit-logs:');
+    return normalizeNotificationDispatchResult(raw);
+  },
+
+  async sendBulkBroadcast(
+    payload: BulkBroadcastInput
+  ): Promise<NotificationDispatchResult> {
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/notifications/broadcast', method: 'POST', body },
+      { path: '/api/admin/messages/broadcast', method: 'POST', body },
+    ]);
+    invalidateCachePrefix('audit-logs:');
+    return normalizeNotificationDispatchResult(raw);
+  },
+
+  async listNotificationLogs(): Promise<{ logs: NotificationDispatchLog[] }> {
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/notifications/logs', method: 'GET' },
+      { path: '/api/admin/notification-logs', method: 'GET' },
+    ]);
+    const { items } = parseListWithTotal(
+      raw,
+      ['logs', 'dispatchLogs'],
+      normalizeNotificationDispatchLog,
+      'پاسخ سرور برای گزارش ارسال پیام‌ها معتبر نیست.'
     );
+    return { logs: items };
+  },
+
+  async registerPushSubscription(
+    payload: PushSubscriptionPayload
+  ): Promise<{ ok: boolean }> {
+    const body = JSON.stringify(payload);
+    return requestWithRouteFallbacks<{ ok: boolean }>([
+      { path: '/api/admin/notifications/push-subscribe', method: 'POST', body },
+      { path: '/api/notifications/push-subscribe', method: 'POST', body },
+    ]);
   },
 
   // Homepage Hero Slider
