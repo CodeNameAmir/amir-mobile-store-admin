@@ -12,6 +12,7 @@ import {
   normalizeCouponRedemption,
   normalizeCustomerDetail,
   normalizeNewsletterSubscriber,
+  normalizeNotificationDispatchLog,
   normalizeOrder,
   normalizeOrderReturn,
   normalizePaymentTransaction,
@@ -741,6 +742,55 @@ test('Parsers normalize Persian numerals with separators and alternative dashboa
   assert.equal(altDash.revenueSeries[0].ordersCount, 2);
   assert.deepEqual(altDash.statusBreakdown, [{ status: 'delivered', count: 2 }]);
 });
+
+test('normalizeCoupon parses product-specific restrictions and normalizeNotificationDispatchLog handles email log aliases', () => {
+  const productCoupon = normalizeCoupon({
+    code: 'IPHONE16-VIP',
+    discount_type: 'percent',
+    discount_value: 10,
+    allowed_product_ids: ['prod-iphone-16', 'prod-case-1'],
+    allowed_products: [
+      { id: 'prod-iphone-16', name_fa: 'آیفون ۱۶ پرو مکس', brand: 'Apple', price: 89000000 },
+    ],
+  });
+  assert.deepEqual(productCoupon.allowedProductIds, ['prod-iphone-16', 'prod-case-1']);
+  assert.equal(productCoupon.allowedProducts?.[0].nameFa, 'آیفون ۱۶ پرو مکس');
+  assert.equal(productCoupon.allowedProducts?.[0].brand, 'Apple');
+
+  const derivedProductIdsCoupon = normalizeCoupon({
+    code: 'SINGLE-ITEM',
+    discount_type: 'fixed',
+    discount_value: 500000,
+    allowedProducts: [{ productId: 'prod-s25', title: 'گلکسی S25 اولترا' }],
+  });
+  assert.deepEqual(derivedProductIdsCoupon.allowedProductIds, ['prod-s25']);
+  assert.equal(derivedProductIdsCoupon.allowedProducts?.[0].nameFa, 'گلکسی S25 اولترا');
+
+  const emailLog = normalizeNotificationDispatchLog({
+    id: 'log-email-1',
+    recipient_mode: 'selected',
+    recipient_email: 'buyer@example.com',
+    subject: 'تخفیف ویژه با کد MUSTACHE',
+    description: 'کد تخفیف فعال شد.',
+    status: 'sent',
+  });
+  assert.equal(emailLog.audienceMode, 'selected_users');
+  assert.deepEqual(emailLog.channels, ['email']);
+  assert.equal(emailLog.title, 'تخفیف ویژه با کد MUSTACHE');
+  assert.equal(emailLog.message, 'کد تخفیف فعال شد.');
+  assert.equal(emailLog.sentCount, 1);
+  assert.equal(emailLog.failedCount, 0);
+
+  const customModeLog = normalizeNotificationDispatchLog({
+    audience_mode: 'custom',
+    channel: 'sms',
+    status: 'failed',
+  });
+  assert.equal(customModeLog.audienceMode, 'custom_contacts');
+  assert.deepEqual(customModeLog.channels, ['sms']);
+  assert.equal(customModeLog.failedCount, 1);
+});
+
 
 
 

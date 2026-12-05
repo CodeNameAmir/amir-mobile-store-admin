@@ -796,6 +796,14 @@ export interface CouponTargetedUser {
   phone?: string;
 }
 
+export interface CouponTargetedProduct {
+  id: string;
+  nameFa: string;
+  brand?: string;
+  price?: number;
+  image?: string;
+}
+
 export interface CouponItem {
   code: string;
   discountType: CouponDiscountType;
@@ -812,6 +820,8 @@ export interface CouponItem {
   firstPurchaseOnly?: boolean;
   allowedUserIds?: string[];
   allowedUsers?: CouponTargetedUser[];
+  allowedProductIds?: string[];
+  allowedProducts?: CouponTargetedProduct[];
   createdAt?: string;
 }
 
@@ -829,6 +839,7 @@ export interface CouponInput {
   perUserLimit?: number | null;
   firstPurchaseOnly?: boolean;
   allowedUserIds?: string[];
+  allowedProductIds?: string[];
 }
 
 export type CouponEmailRecipientMode =

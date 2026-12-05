@@ -18,6 +18,7 @@ import type {
   CouponDiscountType,
   CouponItem,
   CouponRedemption,
+  CouponTargetedProduct,
   CouponTargetedUser,
   CustomSpecItem,
   DashboardData,
@@ -1034,6 +1035,33 @@ export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
       ? parsedIds
       : allowedUsers.map((u) => u.id).filter(Boolean);
 
+  const rawAllowedProducts = row.allowedProducts ?? row.allowed_products;
+  const allowedProducts: CouponTargetedProduct[] = Array.isArray(rawAllowedProducts)
+    ? rawAllowedProducts
+        .map((p): CouponTargetedProduct | null => {
+          if (!isRecord(p)) return null;
+          const id = toStringSafe(p.id ?? p.productId ?? p.product_id, '').trim();
+          const nameFa = toStringSafe(p.nameFa ?? p.name_fa ?? p.title, '').trim();
+          if (!id && !nameFa) return null;
+          return {
+            id: id || nameFa,
+            nameFa: nameFa || id,
+            brand: toOptionalString(p.brand) ?? undefined,
+            price: toOptionalFiniteNumber(p.price) ?? undefined,
+            image: toOptionalString(p.image ?? p.imageUrl ?? p.image_url) ?? undefined,
+          };
+        })
+        .filter((p): p is CouponTargetedProduct => p !== null)
+    : [];
+
+  const parsedProductIds = normalizeIdStringArray(
+    row.allowedProductIds ?? row.allowed_product_ids
+  );
+  const allowedProductIds =
+    parsedProductIds.length > 0
+      ? parsedProductIds
+      : allowedProducts.map((p) => p.id).filter(Boolean);
+
   return {
     code: toStringSafe(row.code ?? row.id, `COUPON-${idx + 1}`),
     discountType,
@@ -1050,6 +1078,8 @@ export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
     firstPurchaseOnly: toBooleanSafe(row.firstPurchaseOnly ?? row.first_purchase_only, false),
     ...(allowedUserIds.length > 0 ? { allowedUserIds } : {}),
     ...(allowedUsers.length > 0 ? { allowedUsers } : {}),
+    ...(allowedProductIds.length > 0 ? { allowedProductIds } : {}),
+    ...(allowedProducts.length > 0 ? { allowedProducts } : {}),
     createdAt: toOptionalString(row.createdAt ?? row.created_at) ?? undefined,
   };
 }
@@ -1605,24 +1635,60 @@ export function normalizeNotificationDispatchLog(
   idx = 0
 ): NotificationDispatchLog {
   const row = isRecord(raw) ? raw : {};
-  const audRaw = toStringSafe(row.audienceMode ?? row.audience_mode, 'single');
+  const audRaw = toStringSafe(
+    row.audienceMode ?? row.audience_mode ?? row.recipientMode ?? row.recipient_mode,
+    'single'
+  ).toLowerCase();
   const audienceMode =
     audRaw === 'all_customers' ||
     audRaw === 'selected_users' ||
     audRaw === 'newsletter' ||
     audRaw === 'custom_contacts'
       ? audRaw
-      : 'single';
+      : audRaw === 'selected' || audRaw === 'targeted'
+        ? 'selected_users'
+        : audRaw === 'custom'
+          ? 'custom_contacts'
+          : 'single';
+
+  const fallbackChannel: NotificationChannel =
+    row.channel !== undefined
+      ? parseNotificationChannel(row.channel)
+      : row.recipientEmail !== undefined || row.recipient_email !== undefined || row.to !== undefined
+        ? 'email'
+        : row.recipientPhone !== undefined || row.recipient_phone !== undefined
+          ? 'sms'
+          : 'in_site';
+
+  const statusRaw = toStringSafe(row.status, '').toLowerCase();
+  const explicitSent = toOptionalFiniteNumber(row.sentCount ?? row.sent_count);
+  const explicitFailed = toOptionalFiniteNumber(row.failedCount ?? row.failed_count);
+  const inferredSent =
+    explicitSent !== null
+      ? Math.max(0, Math.floor(explicitSent))
+      : statusRaw === 'sent' || statusRaw === 'delivered' || statusRaw === 'success'
+        ? 1
+        : 0;
+  const inferredFailed =
+    explicitFailed !== null
+      ? Math.max(0, Math.floor(explicitFailed))
+      : statusRaw === 'failed' || statusRaw === 'error'
+        ? 1
+        : 0;
+
   return {
     id: toStringSafe(row.id, `nlog-${idx + 1}`),
     eventType: toStringSafe(row.eventType ?? row.event_type, 'in_site') as NotificationEventType,
-    channels: parseNotificationChannelArray(row.channels, 'in_site'),
+    channels: parseNotificationChannelArray(row.channels, fallbackChannel),
     audienceMode,
-    title: toStringSafe(row.title, ''),
-    message: toStringSafe(row.message ?? row.body, ''),
-    recipientCount: Math.max(0, Math.floor(toFiniteNumber(row.recipientCount ?? row.recipient_count, 0))),
-    sentCount: Math.max(0, Math.floor(toFiniteNumber(row.sentCount ?? row.sent_count, 0))),
-    failedCount: Math.max(0, Math.floor(toFiniteNumber(row.failedCount ?? row.failed_count, 0))),
+    title: toStringSafe(row.title ?? row.subject, ''),
+    message: toStringSafe(row.message ?? row.body ?? row.description, ''),
+    recipientCount: Math.max(
+      0,
+      Math.floor(toFiniteNumber(row.recipientCount ?? row.recipient_count, 0))
+    ),
+    sentCount: inferredSent,
+    failedCount: inferredFailed,
     createdBy: toOptionalString(row.createdBy ?? row.created_by),
     createdAt: toStringSafe(row.createdAt ?? row.created_at, new Date().toISOString()),
   };

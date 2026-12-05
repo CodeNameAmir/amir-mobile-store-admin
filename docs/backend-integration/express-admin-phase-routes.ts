@@ -256,7 +256,7 @@ export function createAdminPhaseRouter(deps: {
     return { delivered: false, provider: 'sandbox-preview' };
   };
 
-  const normalizeAllowedUserIds = (raw: unknown): string[] => {
+  const normalizeIdList = (raw: unknown): string[] => {
     if (!Array.isArray(raw)) return [];
     const unique: string[] = [];
     for (const item of raw) {
@@ -279,10 +279,15 @@ export function createAdminPhaseRouter(deps: {
 
       const coupons = data || [];
       const userIdSet = new Set<string>();
+      const productIdSet = new Set<string>();
       for (const c of coupons) {
-        const ids = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids : [];
-        for (const uid of ids) {
+        const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids : [];
+        for (const uid of userIds) {
           if (uid) userIdSet.add(String(uid));
+        }
+        const prodIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids : [];
+        for (const pid of prodIds) {
+          if (pid) productIdSet.add(String(pid));
         }
       }
 
@@ -297,16 +302,33 @@ export function createAdminPhaseRouter(deps: {
         }
       }
 
+      const productMap = new Map<string, Record<string, unknown>>();
+      if (productIdSet.size > 0) {
+        const { data: productsData } = await supabase
+          .from('products')
+          .select('id, name_fa, brand, price, image_url')
+          .in('id', Array.from(productIdSet));
+        for (const p of productsData || []) {
+          productMap.set(String(p.id), p);
+        }
+      }
+
       const hydrated = coupons.map((c) => {
-        const ids = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids.map(String) : [];
-        const allowed_users = ids
+        const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids.map(String) : [];
+        const allowed_users = userIds
           .map((uid) => userMap.get(uid))
           .filter((u): u is Record<string, unknown> => Boolean(u));
+        const productIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids.map(String) : [];
+        const allowed_products = productIds
+          .map((pid) => productMap.get(pid))
+          .filter((p): p is Record<string, unknown> => Boolean(p));
         return {
           ...c,
           first_purchase_only: Boolean(c.first_purchase_only),
-          allowed_user_ids: ids,
+          allowed_user_ids: userIds,
           ...(allowed_users.length > 0 ? { allowed_users } : {}),
+          allowed_product_ids: productIds,
+          ...(allowed_products.length > 0 ? { allowed_products } : {}),
         };
       });
 
@@ -324,7 +346,8 @@ export function createAdminPhaseRouter(deps: {
         res.status(400).json({ error: 'کد تخفیف الزامی است.' });
         return;
       }
-      const allowedUserIds = normalizeAllowedUserIds(b.allowedUserIds ?? b.allowed_user_ids);
+      const allowedUserIds = normalizeIdList(b.allowedUserIds ?? b.allowed_user_ids);
+      const allowedProductIds = normalizeIdList(b.allowedProductIds ?? b.allowed_product_ids);
       const payload = {
         code,
         discount_type: b.discountType === 'fixed' ? 'fixed' : 'percent',
@@ -339,6 +362,7 @@ export function createAdminPhaseRouter(deps: {
         per_user_limit: b.perUserLimit != null ? Number(b.perUserLimit) : null,
         first_purchase_only: Boolean(b.firstPurchaseOnly ?? b.first_purchase_only),
         allowed_user_ids: allowedUserIds,
+        allowed_product_ids: allowedProductIds,
       };
       const { data, error } = await supabase.from('coupons').insert(payload).select('*').single();
       if (error) throw error;
@@ -368,7 +392,10 @@ export function createAdminPhaseRouter(deps: {
         patch.first_purchase_only = Boolean(b.firstPurchaseOnly ?? b.first_purchase_only);
       }
       if (b.allowedUserIds !== undefined || b.allowed_user_ids !== undefined) {
-        patch.allowed_user_ids = normalizeAllowedUserIds(b.allowedUserIds ?? b.allowed_user_ids);
+        patch.allowed_user_ids = normalizeIdList(b.allowedUserIds ?? b.allowed_user_ids);
+      }
+      if (b.allowedProductIds !== undefined || b.allowed_product_ids !== undefined) {
+        patch.allowed_product_ids = normalizeIdList(b.allowedProductIds ?? b.allowed_product_ids);
       }
 
       const { data, error } = await supabase.from('coupons').update(patch).eq('code', code).select('*').single();
@@ -427,7 +454,20 @@ export function createAdminPhaseRouter(deps: {
         .eq('code', code)
         .maybeSingle();
 
-      const mode = String(b.recipientMode || 'selected');
+      const rawMode = String(b.recipientMode || 'selected').trim();
+      const mode =
+        rawMode === 'selected_users'
+          ? 'selected'
+          : rawMode === 'custom_contacts'
+          ? 'custom'
+          : rawMode;
+
+      const allowedModes = new Set(['targeted', 'selected', 'custom', 'all_customers', 'newsletter']);
+      if (!allowedModes.has(mode)) {
+        res.status(400).json({ error: 'حالت انتخاب گیرندگان ایمیل معتبر نیست.' });
+        return;
+      }
+
       const emailSet = new Set<string>();
       const addValidEmail = (candidate: unknown) => {
         const clean = String(candidate || '').trim().toLowerCase();
@@ -438,8 +478,26 @@ export function createAdminPhaseRouter(deps: {
 
       if (mode === 'targeted') {
         const ids = Array.isArray(couponRow?.allowed_user_ids)
-          ? couponRow.allowed_user_ids.map(String)
+          ? couponRow.allowed_user_ids.map(String).filter(Boolean)
           : [];
+        if (ids.length === 0) {
+          res.status(400).json({ error: 'برای این کد تخفیف کاربر اختصاصی تعریف نشده است.' });
+          return;
+        }
+        const { data: users } = await supabase
+          .from('app_users')
+          .select('email')
+          .in('id', ids);
+        for (const u of users || []) addValidEmail(u.email);
+      } else if (mode === 'selected') {
+        const ids = Array.isArray(b.recipientUserIds)
+          ? b.recipientUserIds.map(String).filter(Boolean)
+          : [];
+        const customEmails = Array.isArray(b.recipientEmails) ? b.recipientEmails : [];
+        if (ids.length === 0 && customEmails.length === 0) {
+          res.status(400).json({ error: 'حداقل یک کاربر یا نشانی ایمیل برای ارسال انتخاب کنید.' });
+          return;
+        }
         if (ids.length > 0) {
           const { data: users } = await supabase
             .from('app_users')
@@ -447,14 +505,11 @@ export function createAdminPhaseRouter(deps: {
             .in('id', ids);
           for (const u of users || []) addValidEmail(u.email);
         }
-      } else if (mode === 'selected') {
-        const ids = Array.isArray(b.recipientUserIds) ? b.recipientUserIds.map(String) : [];
-        if (ids.length > 0) {
-          const { data: users } = await supabase
-            .from('app_users')
-            .select('email')
-            .in('id', ids);
-          for (const u of users || []) addValidEmail(u.email);
+      } else if (mode === 'custom') {
+        const customEmails = Array.isArray(b.recipientEmails) ? b.recipientEmails : [];
+        if (customEmails.length === 0) {
+          res.status(400).json({ error: 'حداقل یک نشانی ایمیل برای ارسال وارد کنید.' });
+          return;
         }
       } else if (mode === 'all_customers') {
         const { data: users } = await supabase
@@ -472,7 +527,7 @@ export function createAdminPhaseRouter(deps: {
         for (const s of subs || []) addValidEmail(s.contact);
       }
 
-      if (Array.isArray(b.recipientEmails)) {
+      if (mode !== 'all_customers' && mode !== 'newsletter' && Array.isArray(b.recipientEmails)) {
         for (const e of b.recipientEmails) addValidEmail(e);
       }
 
@@ -2564,13 +2619,33 @@ export function createAdminPhaseRouter(deps: {
       const b = req.body || {};
       const eventType = String(b.eventType || 'special_discount').trim();
       const channels = parseChannelsInput(b.channels);
-      const audienceMode = String(b.audienceMode || 'all_customers').trim();
+      const rawAudienceMode = String(b.audienceMode || '').trim();
+      const audienceMode =
+        rawAudienceMode === 'selected' || rawAudienceMode === 'targeted'
+          ? 'selected_users'
+          : rawAudienceMode === 'custom'
+          ? 'custom_contacts'
+          : rawAudienceMode;
+
       const title = String(b.title || '').trim();
       const message = String(b.message || '').trim();
       const link = b.link ? String(b.link).trim() : null;
 
       if (!title || !message) {
         res.status(400).json({ error: 'عنوان و متن پیام گروهی الزامی هستند.' });
+        return;
+      }
+
+      const validAudienceModes = new Set([
+        'selected_users',
+        'custom_contacts',
+        'newsletter',
+        'all_customers',
+      ]);
+      if (!validAudienceModes.has(audienceMode)) {
+        res.status(400).json({
+          error: 'نوع مخاطبان ارسال گروهی مشخص یا معتبر نیست (از حالت انتخاب کاربران، مخاطبین دلخواه، خبرنامه یا همه مشتریان استفاده کنید).',
+        });
         return;
       }
 
@@ -2582,15 +2657,19 @@ export function createAdminPhaseRouter(deps: {
       }> = [];
 
       if (audienceMode === 'selected_users') {
-        const ids = Array.isArray(b.recipientUserIds) ? b.recipientUserIds.map(String).filter(Boolean) : [];
-        if (ids.length > 0) {
-          const { data: users } = await supabase
-            .from('app_users')
-            .select('id, full_name, email, phone')
-            .in('id', ids);
-          for (const u of users || []) {
-            targets.push({ userId: u.id, name: u.full_name, email: u.email, phone: u.phone });
-          }
+        const ids = Array.isArray(b.recipientUserIds)
+          ? Array.from(new Set(b.recipientUserIds.map(String).filter(Boolean)))
+          : [];
+        if (ids.length === 0) {
+          res.status(400).json({ error: 'حداقل یک کاربر باید برای ارسال انتخاب شود.' });
+          return;
+        }
+        const { data: users } = await supabase
+          .from('app_users')
+          .select('id, full_name, email, phone')
+          .in('id', ids);
+        for (const u of users || []) {
+          targets.push({ userId: u.id, name: u.full_name, email: u.email, phone: u.phone });
         }
       } else if (audienceMode === 'newsletter') {
         const { data: subs } = await supabase
@@ -2614,7 +2693,7 @@ export function createAdminPhaseRouter(deps: {
           const clean = ph.trim();
           if (clean) targets.push({ phone: clean });
         });
-      } else {
+      } else if (audienceMode === 'all_customers') {
         const { data: users } = await supabase
           .from('app_users')
           .select('id, full_name, email, phone')
@@ -2623,6 +2702,11 @@ export function createAdminPhaseRouter(deps: {
         for (const u of users || []) {
           targets.push({ userId: u.id, name: u.full_name, email: u.email, phone: u.phone });
         }
+      }
+
+      if (targets.length === 0) {
+        res.status(400).json({ error: 'هیچ مخاطب معتبری برای این ارسال یافت نشد.' });
+        return;
       }
 
       const channelResults: Array<{
@@ -2636,32 +2720,19 @@ export function createAdminPhaseRouter(deps: {
       let totalFailed = 0;
 
       if (channels.includes('in_site')) {
-        const rows =
-          targets.length > 0
-            ? targets.slice(0, 500).map((t) => ({
-                user_id: t.userId || null,
-                event_type: eventType,
-                channel: 'in_site',
-                channels,
-                title,
-                description: message,
-                link,
-                target_user_name: t.name || null,
-                target_email: t.email || null,
-                target_phone: t.phone || null,
-                audience_scope: 'broadcast',
-              }))
-            : [
-                {
-                  event_type: eventType,
-                  channel: 'in_site',
-                  channels,
-                  title,
-                  description: message,
-                  link,
-                  audience_scope: 'broadcast',
-                },
-              ];
+        const rows = targets.slice(0, 500).map((t) => ({
+          user_id: t.userId || null,
+          event_type: eventType,
+          channel: 'in_site',
+          channels,
+          title,
+          description: message,
+          link,
+          target_user_name: t.name || null,
+          target_email: t.email || null,
+          target_phone: t.phone || null,
+          audience_scope: audienceMode === 'selected_users' || audienceMode === 'custom_contacts' ? 'user' : 'broadcast',
+        }));
         const { error: insErr } = await supabase.from('user_notifications').insert(rows);
         const sent = insErr ? 0 : rows.length;
         const failed = insErr ? rows.length : 0;

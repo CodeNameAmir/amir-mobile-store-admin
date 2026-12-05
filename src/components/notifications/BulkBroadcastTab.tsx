@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Bell, Mail, MessageSquareText, Radio, Search, Users } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
@@ -31,14 +31,14 @@ const AUDIENCE_MODES: Array<{
   description: string;
 }> = [
   {
-    mode: 'all_customers',
-    label: 'همه مشتریان',
-    description: 'ارسال سراسری برای تمام حساب‌های کاربری ثبت‌شده',
-  },
-  {
     mode: 'selected_users',
     label: 'کاربران انتخابی',
     description: 'انتخاب دستی از فهرست مشتریان فروشگاه',
+  },
+  {
+    mode: 'custom_contacts',
+    label: 'مخاطبین دلخواه',
+    description: 'ورود فهرست ایمیل یا شماره موبایل به صورت گروهی',
   },
   {
     mode: 'newsletter',
@@ -46,9 +46,9 @@ const AUDIENCE_MODES: Array<{
     description: 'کاربران عضو خبرنامه و اطلاعیه‌های تخفیف',
   },
   {
-    mode: 'custom_contacts',
-    label: 'مخاطبین دلخواه',
-    description: 'ورود فهرست ایمیل یا شماره موبایل به صورت گروهی',
+    mode: 'all_customers',
+    label: 'همه مشتریان',
+    description: 'ارسال سراسری برای تمام حساب‌های کاربری ثبت‌شده',
   },
 ];
 
@@ -56,7 +56,7 @@ export function BulkBroadcastTab() {
   const { pushToast } = useToast();
   const { sendBulkBroadcast, dispatchLogs } = useNotifications();
 
-  const [audienceMode, setAudienceMode] = useState<BroadcastAudienceMode>('all_customers');
+  const [audienceMode, setAudienceMode] = useState<BroadcastAudienceMode>('selected_users');
   const [eventType, setEventType] = useState<NotificationEventType>('special_discount');
   const [channels, setChannels] = useState<NotificationChannel[]>(['in_site', 'email']);
   const [title, setTitle] = useState(NOTIFICATION_EVENT_META.special_discount.defaultTitle);
@@ -67,10 +67,12 @@ export function BulkBroadcastTab() {
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [customContactsText, setCustomContactsText] = useState('');
+  const [confirmMassBroadcast, setConfirmMassBroadcast] = useState(false);
 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<NotificationDispatchResult | null>(null);
+  const submitLockRef = useRef(false);
 
   useEffect(() => {
     void adminApi
@@ -130,8 +132,14 @@ export function BulkBroadcastTab() {
 
   const smsMetrics = calculateSmsSegments(message);
 
+  const selectedUsersList = useMemo(
+    () => customers.filter((c) => selectedUserIds.includes(c.id)),
+    [customers, selectedUserIds]
+  );
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setError(null);
 
     if (channels.length === 0) {
@@ -154,7 +162,15 @@ export function BulkBroadcastTab() {
       setError('حداقل یک ایمیل یا شماره موبایل معتبر ایرانی وارد کنید.');
       return;
     }
+    if (
+      (audienceMode === 'all_customers' || audienceMode === 'newsletter') &&
+      !confirmMassBroadcast
+    ) {
+      setError('برای ارسال همگانی به همه مشتریان یا مشترکین خبرنامه، تیک تایید ارسال همگانی را فعال کنید.');
+      return;
+    }
 
+    submitLockRef.current = true;
     setSending(true);
     try {
       const res = await sendBulkBroadcast({
@@ -177,6 +193,7 @@ export function BulkBroadcastTab() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ارسال پیام گروهی با خطا مواجه شد.');
     } finally {
+      submitLockRef.current = false;
       setSending(false);
     }
   };
@@ -208,7 +225,11 @@ export function BulkBroadcastTab() {
                     <button
                       key={item.mode}
                       type="button"
-                      onClick={() => setAudienceMode(item.mode)}
+                      onClick={() => {
+                        setAudienceMode(item.mode);
+                        setConfirmMassBroadcast(false);
+                        setError(null);
+                      }}
                       className={`text-right p-3 rounded-xl border transition-colors duration-150 ${
                         active
                           ? 'bg-[#eef3fc] border-[#0f49bd]'
@@ -419,6 +440,25 @@ export function BulkBroadcastTab() {
               />
             </div>
 
+            {(audienceMode === 'all_customers' || audienceMode === 'newsletter') && (
+              <div className="p-3.5 rounded-xl bg-[#fffbeb] border border-[#fde68a] space-y-2">
+                <p className="text-xs font-medium text-[#92400e]">
+                  {audienceMode === 'all_customers'
+                    ? 'هشدار ارسال همگانی: این پیام برای تمام مشتریان ثبت‌نام‌شده فروشگاه ارسال می‌شود.'
+                    : 'هشدار ارسال خبرنامه: این پیام برای تمام مشترکین خبرنامه فروشگاه ارسال می‌شود.'}
+                </p>
+                <label className="flex items-center gap-2 text-xs text-[#111315] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={confirmMassBroadcast}
+                    onChange={(e) => setConfirmMassBroadcast(e.target.checked)}
+                    className="h-4 w-4 rounded border-black/[0.2] accent-[#0f49bd]"
+                  />
+                  <span>تایید می‌کنم این پیام به‌صورت همگانی ارسال شود</span>
+                </label>
+              </div>
+            )}
+
             <Button
               type="submit"
               variant="primary"
@@ -440,6 +480,19 @@ export function BulkBroadcastTab() {
                   {AUDIENCE_MODES.find((m) => m.mode === audienceMode)?.label}
                 </dd>
               </div>
+              {audienceMode === 'selected_users' && (
+                <div className="flex items-start justify-between gap-2">
+                  <dt className="text-[#52565e] shrink-0">تعداد انتخاب</dt>
+                  <dd className="font-medium text-[#111315] text-left tabular-nums-fa">
+                    {selectedUsersList.length > 0
+                      ? `${toPersianDigits(selectedUsersList.length)} کاربر (${selectedUsersList
+                          .slice(0, 3)
+                          .map((u) => u.fullName || u.email)
+                          .join('، ')}${selectedUsersList.length > 3 ? ' و ...' : ''})`
+                      : '۰ کاربر'}
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-[#52565e]">نوع رویداد</dt>
                 <dd className="font-medium text-[#111315]">
