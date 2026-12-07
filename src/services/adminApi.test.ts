@@ -1254,6 +1254,184 @@ test('adminApi notification center CRUD, preferences, dispatch, bulk broadcast, 
   }
 });
 
+test('adminApi Section 26 General Store Settings, Reset, and Promotional Banners CRUD work with credentials: include', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ pathname: string; method: string; credentials?: RequestCredentials; body?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ pathname, method, credentials: init?.credentials, body });
+
+    if (pathname === '/api/admin/settings' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          settings: {
+            identity: { storeName: 'فروشگاه موبایل امیر' },
+            contact: { phone: '021-88990011' },
+            checkout: { freeShippingThreshold: 5_000_000 },
+            messages: { announcementText: 'ارسال رایگان' },
+          },
+          providerStatus: {
+            email: { resendConfigured: true, fromAddress: 'noreply@codenameamir.ir', usingTestSender: false },
+            sms: { smsConfigured: false, provider: 'disabled', sender: null },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/settings' && method === 'PUT') {
+      return new Response('{}', { status: 405 });
+    }
+
+    if (pathname === '/api/admin/settings' && method === 'PATCH') {
+      const parsedBody = body ? JSON.parse(body) : {};
+      return new Response(
+        JSON.stringify({
+          settings: parsedBody,
+          providerStatus: {
+            email: { resendConfigured: true, fromAddress: 'noreply@codenameamir.ir', usingTestSender: false },
+            sms: { smsConfigured: true, provider: 'kavenegar', sender: '10008663' },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/settings/reset' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          settings: {
+            identity: { storeName: 'فروشگاه موبایل امیر' },
+            contact: { phone: '021-88990011' },
+            checkout: { freeShippingThreshold: 5_000_000 },
+            messages: { announcementText: 'متن پیش‌فرض' },
+          },
+          providerStatus: {
+            email: { resendConfigured: false, fromAddress: 'noreply@codenameamir.ir', usingTestSender: true },
+            sms: { smsConfigured: false, provider: 'disabled', sender: null },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/banners' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          banners: [
+            {
+              id: 'b-1',
+              title: 'بنر ویژه',
+              imageUrl: '/b1.webp',
+              linkUrl: '/catalog',
+              placement: 'top_bar',
+              sortOrder: 1,
+              isActive: true,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/banners' && method === 'POST') {
+      const b = body ? JSON.parse(body) : {};
+      const created = { id: 'b-2', ...b };
+      return new Response(JSON.stringify({ banner: created, banners: [created] }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/banners/b-2' && method === 'PATCH') {
+      const updated = {
+        id: 'b-2',
+        title: 'بنر ویرایش‌شده',
+        imageUrl: '/b2.webp',
+        linkUrl: '/catalog',
+        placement: 'home_middle',
+        sortOrder: 2,
+        isActive: false,
+      };
+      return new Response(JSON.stringify({ banner: updated, banners: [updated] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/api/admin/banners/b-2' && method === 'DELETE') {
+      return new Response(JSON.stringify({ ok: true, id: 'b-2', banners: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const initial = await adminApi.getGeneralStoreSettings();
+    assert.equal(initial.settings.identity.storeName, 'فروشگاه موبایل امیر');
+    assert.equal(initial.providerStatus.email.resendConfigured, true);
+
+    const updatedPayload = {
+      ...initial.settings,
+      contact: { ...initial.settings.contact, phone: '021-22334455' },
+      checkout: { ...initial.settings.checkout, freeShippingThreshold: 9_000_000 },
+      messages: { ...initial.settings.messages, announcementText: 'فروش ویژه تابستان' },
+    };
+    const saved = await adminApi.updateGeneralStoreSettings(updatedPayload);
+    assert.equal(saved.settings.supportPhone, '021-22334455');
+    assert.equal(saved.settings.freeShippingThreshold, 9_000_000);
+    assert.equal(saved.settings.announcementText, 'فروش ویژه تابستان');
+    assert.equal(saved.providerStatus.sms.provider, 'kavenegar');
+
+    const putCall = calls.find((c) => c.pathname === '/api/admin/settings' && c.method === 'PUT');
+    const parsedPutBody = putCall?.body ? JSON.parse(putCall.body) : {};
+    assert.equal(parsedPutBody.supportPhone, '021-22334455');
+    assert.equal(parsedPutBody.freeShippingThreshold, 9_000_000);
+    assert.equal(parsedPutBody.announcementText, 'فروش ویژه تابستان');
+
+    const resetRes = await adminApi.resetGeneralStoreSettings();
+    assert.equal(resetRes.settings.supportPhone, '021-88990011');
+
+    const bannersList = await adminApi.listStoreBanners();
+    assert.equal(bannersList.banners.length, 1);
+    assert.equal(bannersList.banners[0].placement, 'top_bar');
+
+    const createdBanner = await adminApi.createStoreBanner({
+      title: 'بنر جدید',
+      subtitle: '',
+      imageUrl: '/b2.webp',
+      linkUrl: '/catalog',
+      ctaLabel: 'مشاهده',
+      placement: 'home_middle',
+      sortOrder: 2,
+      isActive: true,
+      badgeText: 'جدید',
+    });
+    assert.equal(createdBanner.banner.id, 'b-2');
+
+    const updatedBanner = await adminApi.updateStoreBanner('b-2', { isActive: false });
+    assert.equal(updatedBanner.banner.isActive, false);
+
+    const deletedBanner = await adminApi.deleteStoreBanner('b-2');
+    assert.equal(deletedBanner.ok, true);
+    assert.equal(deletedBanner.banners?.length, 0);
+
+    assert.ok(calls.every((c) => c.credentials === 'include'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+
 
 
 

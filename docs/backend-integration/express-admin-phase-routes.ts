@@ -1542,6 +1542,7 @@ export function createAdminPhaseRouter(deps: {
         subtotal: Math.max(0, Number(b.subtotal || 0)),
         product_discount: Math.max(0, Number(b.productDiscount || 0)),
         coupon_discount: Math.max(0, Number(b.couponDiscount || 0)),
+        tax_amount: Math.max(0, Math.round(Number(b.taxAmount || 0))),
         shipping_cost: Math.max(0, Number(b.shippingCost || 0)),
         total_amount: Math.max(0, Number(b.totalAmount || 0)),
         status: String(b.status || 'paid'),
@@ -2863,6 +2864,690 @@ export function createAdminPhaseRouter(deps: {
 
       await supabase.from('admin_notifications').delete().eq('id', id);
       res.json({ deleted: true, ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // =========================================================================
+  // 11. SECTION 26: GENERAL STORE SETTINGS, RESET & PROMOTIONAL BANNERS
+  // =========================================================================
+  const isSafeStoreUrlServer = (
+    rawUrl: unknown,
+    opts?: { allowDataImage?: boolean; allowFaviconData?: boolean }
+  ): boolean => {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed) return true;
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.startsWith('vbscript:') ||
+      lower.startsWith('data:text/') ||
+      lower.startsWith('data:application/')
+    ) {
+      return false;
+    }
+    if (
+      opts?.allowFaviconData &&
+      /^data:image\/(png|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)
+    ) {
+      return trimmed.length <= 600_000;
+    }
+    if (
+      opts?.allowDataImage &&
+      /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)
+    ) {
+      return trimmed.length <= 2_500_000;
+    }
+    if (trimmed.startsWith('data:')) return false;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+    return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed);
+  };
+
+  const isSimpleEmailServer = (raw: unknown): boolean => {
+    const val = String(raw ?? '').trim();
+    if (!val) return true;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
+  };
+
+  const buildProviderStatus = () => {
+    const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+    const fromAddress = String(
+      process.env.EMAIL_FROM ||
+        process.env.RESEND_FROM ||
+        process.env.RESEND_FROM_EMAIL ||
+        process.env.MAIL_FROM ||
+        process.env.SMTP_FROM ||
+        'noreply@codenameamir.ir'
+    ).trim();
+    const usingTestSender =
+      !resendKey ||
+      fromAddress.toLowerCase().includes('onboarding@resend.dev') ||
+      fromAddress.toLowerCase().includes('example.com');
+
+    const kavenegarKey = String(process.env.KAVENEGAR_API_KEY || '').trim();
+    const smsirKey = String(process.env.SMSIR_API_KEY || '').trim();
+    const smsWebhookUrl = String(process.env.SMS_API_URL || '').trim();
+
+    const smsProvider = kavenegarKey
+      ? 'kavenegar'
+      : smsirKey
+        ? 'smsir'
+        : smsWebhookUrl
+          ? 'webhook'
+          : 'disabled';
+    const smsSender =
+      String(
+        process.env.KAVENEGAR_SENDER ||
+          process.env.SMSIR_LINE_NUMBER ||
+          process.env.SMS_SENDER ||
+          ''
+      ).trim() || null;
+
+    return {
+      email: {
+        resendConfigured: Boolean(resendKey),
+        fromAddress,
+        usingTestSender,
+      },
+      sms: {
+        smsConfigured: Boolean(kavenegarKey || smsirKey || smsWebhookUrl),
+        provider: smsProvider,
+        sender: smsSender,
+      },
+    };
+  };
+
+  const buildDefaultGeneralStoreSettings = () => {
+    const defaultPhone = '021-88990011';
+    const defaultFreeShipping = 5_000_000;
+    const defaultAnnouncement =
+      'ارسال رایگان برای سفارش‌های بالای ۵ میلیون تومان با گارانتی ۱۸ ماهه و رجیستری رسمی همتا';
+    return {
+      identity: {
+        storeName: 'فروشگاه موبایل امیر',
+        storeNameEn: 'Amir Mobile Store',
+        tagline: 'تضمین اصالت، رجیستری رسمی همتا و گارانتی معتبر ۱۸ ماهه',
+        logoUrl: '/logo.png',
+        faviconUrl: '/favicon.ico',
+      },
+      contact: {
+        phone: defaultPhone,
+        secondaryPhone: '0912-8899011',
+        email: 'info@codenameamir.ir',
+        supportEmail: 'support@codenameamir.ir',
+        addressFa: 'تهران، خیابان جمهوری، تقاطع حافظ، مجتمع تجاری چارسو، طبقه دوم، واحد ۲۰۴',
+        postalCode: '1134813511',
+        mapUrl: 'https://maps.google.com/?q=35.6976,51.4092',
+        socialLinks: {
+          instagram: 'https://instagram.com/amirmobilestore',
+          telegram: 'https://t.me/amirmobilestore',
+          whatsapp: 'https://wa.me/989128899011',
+          aparat: '',
+          youtube: '',
+          linkedin: '',
+          twitter: '',
+          website: 'https://codenameamir.ir',
+        },
+      },
+      schedule: {
+        workingDaysFa: 'شنبه تا پنجشنبه',
+        workingHoursFa: '۱۰:۰۰ تا ۲۱:۰۰',
+        supportHoursFa: 'شنبه تا پنجشنبه ۹:۳۰ تا ۲۰:۰۰ · جمعه ۱۱:۰۰ تا ۱۷:۰۰',
+        holidayNotice: 'در روزهای تعطیل رسمی ارسال مرسولات در اولین روز کاری بعد انجام می‌شود.',
+        holidays: [],
+      },
+      currencyAndTax: {
+        currencyCode: 'IRT',
+        currencyLabel: 'تومان',
+        priceDisplayUnit: 'toman',
+        priceDisplaySuffix: 'تومان',
+        defaultNumeralMode: 'fa',
+        tax: {
+          enabled: false,
+          ratePercent: 10,
+          labelFa: 'مالیات بر ارزش افزوده',
+          includedInPrices: true,
+        },
+      },
+      checkout: {
+        minOrderAmount: 0,
+        freeShippingThreshold: defaultFreeShipping,
+        allowGuestCheckout: true,
+        paymentMethods: [
+          {
+            id: 'online_demo',
+            label: 'پرداخت آنلاین بانکی (شاپرک)',
+            description: 'پرداخت امن با کلیه کارت‌های عضو شبکه شتاب',
+            badgeText: 'پیشنهادی',
+            isActive: true,
+            minAmount: 10_000,
+            maxAmount: null,
+          },
+          {
+            id: 'snappay_demo',
+            label: 'پرداخت اقساطی اسنپ‌پی',
+            description: 'خرید اقساطی ۴ قسطه بدون ضامن و چک',
+            badgeText: '۴ قسط',
+            isActive: true,
+            minAmount: 500_000,
+            maxAmount: 100_000_000,
+          },
+          {
+            id: 'cod_demo',
+            label: 'پرداخت در محل (ویژه تهران)',
+            description: 'تسویه با کارت‌خوان سیار هنگام تحویل مرسوله در شهر تهران',
+            badgeText: 'تهران',
+            isActive: true,
+            minAmount: 0,
+            maxAmount: 50_000_000,
+          },
+        ],
+        shippingMethods: [
+          {
+            id: 'ship-tehran-courier',
+            code: 'tehran_courier',
+            label: 'پیک اکسپرس اختصاصی تهران',
+            description: 'تحویل سریع همان‌روز با هماهنگی تلفنی در مناطق ۲۲ گانه تهران',
+            deliverySlot: 'express',
+            baseCostToman: 120_000,
+            freeAboveToman: 10_000_000,
+            estimatedDays: 'تحویل همان‌روز (۳ تا ۶ ساعت)',
+            tehranOnly: true,
+            isActive: true,
+            sortOrder: 1,
+          },
+          {
+            id: 'ship-tipax',
+            code: 'tipax',
+            label: 'ارسال سریع تیپاکس',
+            description: 'تحویل درب منزل ویژه مراکز استان‌ها و شهرهای بزرگ با بیمه کامل',
+            deliverySlot: 'standard',
+            baseCostToman: 145_000,
+            freeAboveToman: 15_000_000,
+            estimatedDays: '۱ تا ۲ روز کاری',
+            tehranOnly: false,
+            isActive: true,
+            sortOrder: 2,
+          },
+          {
+            id: 'ship-pishtaz',
+            code: 'pishtaz',
+            label: 'پست پیشتاز سراسر کشور',
+            description: 'ارسال بیمه‌شده به تمام شهرها و روستاهای ایران با کد رهگیری پستی',
+            deliverySlot: 'standard',
+            baseCostToman: 85_000,
+            freeAboveToman: defaultFreeShipping,
+            estimatedDays: '۲ تا ۴ روز کاری',
+            tehranOnly: false,
+            isActive: true,
+            sortOrder: 3,
+          },
+        ],
+      },
+      notifications: {
+        sms: {
+          enabled: false,
+          provider: 'disabled',
+          senderNumber: '',
+          sendOnOrderPlaced: true,
+          sendOnPaymentResult: true,
+          sendOnStatusChanged: true,
+          sendOnBackInStock: true,
+          orderPlacedTemplate:
+            'مشتری گرامی، سفارش شما با کد {orderCode} در {storeName} با موفقیت ثبت شد.',
+          statusChangedTemplate:
+            'وضعیت سفارش {orderCode} به «{status}» تغییر یافت. فروشگاه موبایل امیر',
+        },
+        email: {
+          enabled: true,
+          senderName: 'فروشگاه موبایل امیر',
+          fromEmail: 'noreply@codenameamir.ir',
+          replyToEmail: 'support@codenameamir.ir',
+          sendOnOrderPlaced: true,
+          sendOnPaymentResult: true,
+          sendOnStatusChanged: true,
+          sendOnWelcome: true,
+          footerSignature: 'با احترام، تیم پشتیبانی فروشگاه موبایل امیر',
+        },
+      },
+      homepage: {
+        heroAutoplaySeconds: 6,
+        showHeroSlider: true,
+        showCategoryStrip: true,
+        showFeaturedDeals: true,
+        showSpecialDiscountBanner: true,
+        showPopularProducts: true,
+        showBrandsSection: true,
+        showAnkerBanner: true,
+        showInstallmentsBanner: true,
+        showWhyUsSection: true,
+        showRecentlyViewed: true,
+        showBlogSection: true,
+        showTestimonials: true,
+        featuredDealsTitle: 'پیشنهادهای شگفت‌انگیز امروز',
+        featuredDealsSubtitle: 'تخفیف‌های محدود روی گوشی‌ها و گجت‌های منتخب با گارانتی ۱۸ ماهه',
+        specialDiscountBannerBadge: 'جشنواره ویژه',
+        specialDiscountBannerTitle: 'تخفیف ویژه خرید گوشی‌های پرچم‌دار',
+        specialDiscountBannerBody: 'ارسال اکسپرس رایگان و بیمه اصالت کالا در سفارش‌های جشنواره',
+        popularProductsTitle: 'محبوب‌ترین گوشی‌ها و لوازم جانبی',
+        brandsTitle: 'برندهای رسمی موجود در فروشگاه',
+        blogTitle: 'راهنمای خرید و بررسی تخصصی موبایل',
+      },
+      menus: {
+        headerLinks: [
+          { id: 'menu-phones', label: 'گوشی موبایل', href: '/catalog?category=phones', categoryId: 'phones', isActive: true, sortOrder: 1 },
+          { id: 'menu-tablets', label: 'تبلت', href: '/catalog?category=tablets', categoryId: 'tablets', isActive: true, sortOrder: 2 },
+          { id: 'menu-watches', label: 'ساعت هوشمند', href: '/catalog?category=smartwatches', categoryId: 'smartwatches', isActive: true, sortOrder: 3 },
+          { id: 'menu-audio', label: 'هدفون و ایرپاد', href: '/catalog?category=audio', categoryId: 'audio', isActive: true, sortOrder: 4 },
+          { id: 'menu-deals', label: 'پیشنهاد ویژه', href: '/catalog?deals=true', accent: 'primary', isActive: true, sortOrder: 5 },
+          { id: 'menu-blog', label: 'وبلاگ', href: '/blog', isActive: true, sortOrder: 6 },
+        ],
+      },
+      footer: {
+        aboutTitle: 'درباره فروشگاه موبایل امیر',
+        aboutText:
+          'فروشگاه تخصصی موبایل امیر عرضه کننده گوشی‌های هوشمند آیفون، سامسونگ، شیائومی و لوازم جانبی اورجینال با ضمانت رجیستری رسمی همتا و ۱۸ ماه گارانتی شرکتی است.',
+        copyrightText: 'تمامی حقوق مادی و معنوی این وب‌سایت متعلق به فروشگاه موبایل امیر است.',
+        rightTagline: 'تضمین اصالت، رجیستری رسمی و ارسال سریع به سراسر ایران',
+        showTrustPillars: true,
+        showNewsletter: true,
+        newsletterTitle: 'عضویت در خبرنامه تخفیف‌ها',
+        newsletterDescription: 'از کاهش قیمت گوشی‌ها و کدهای تخفیف ویژه زودتر از همه باخبر شوید.',
+        quickLinks: [
+          { id: 'fql-1', label: 'فروشگاه و کاتالوگ', href: '/catalog', isActive: true },
+          { id: 'fql-2', label: 'مقالات و راهنمای خرید', href: '/blog', isActive: true },
+          { id: 'fql-3', label: 'درباره ما', href: '/about', isActive: true },
+          { id: 'fql-4', label: 'تماس با ما', href: '/contact', isActive: true },
+        ],
+        customerServiceLinks: [
+          { id: 'fcs-1', label: 'پیگیری سفارش', href: '/track-order', isActive: true },
+          { id: 'fcs-2', label: 'پرسش‌های متداول', href: '/faq', isActive: true },
+          { id: 'fcs-3', label: 'شرایط گارانتی و مرجوعی', href: '/warranty-terms', isActive: true },
+          { id: 'fcs-4', label: 'حریم خصوصی', href: '/privacy', isActive: true },
+        ],
+      },
+      maintenance: {
+        enabled: false,
+        allowAdminBypass: true,
+        title: 'فروشگاه در حال به‌روزرسانی فنی است',
+        message: 'برای ارائه خدمات بهتر در حال ارتقای سرورها هستیم. به‌زودی با دسترس‌پذیری کامل بازمی‌گردیم.',
+        expectedReturnLabel: 'بازگشت تا ساعاتی دیگر',
+      },
+      messages: {
+        announcementActive: true,
+        announcementText: defaultAnnouncement,
+        announcementLink: '/catalog',
+        topSecurityBadgeText: 'ضمانت اصالت و رجیستری رسمی همتا',
+        holidayBannerMessage: 'به مناسبت تعطیلات رسمی، ارسال مرسولات از اولین روز کاری انجام خواهد شد.',
+        cartNotice: 'قیمت نهایی سبد خرید تا ۱۵ دقیقه پس از ورود به صفحه تسویه رزرو می‌ماند.',
+        checkoutNotice: 'لطفاً پیش از پرداخت، نشانی، کد پستی و شماره تماس گیرنده را دقیق بررسی کنید.',
+        emptyCartMessage: 'سبد خرید شما در حال حاضر خالی است. برای انتخاب محصول به کاتالوگ بروید.',
+        orderSuccessMessage: 'سفارش شما با موفقیت ثبت شد و کد رهگیری برایتان ارسال گردید.',
+        outOfStockMessage: 'این محصول هم‌اکنون ناموجود است. می‌توانید در صف اطلاع‌رسانی موجودی ثبت‌نام کنید.',
+      },
+      supportPhone: defaultPhone,
+      freeShippingThreshold: defaultFreeShipping,
+      announcementText: defaultAnnouncement,
+    };
+  };
+
+  const deepMergeSettings = (base: Record<string, any>, patch: Record<string, any>) => {
+    const out: Record<string, any> = { ...base };
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (v === undefined) continue;
+      if (
+        v &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        base[k] &&
+        typeof base[k] === 'object' &&
+        !Array.isArray(base[k])
+      ) {
+        out[k] = deepMergeSettings(base[k], v);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  };
+
+  const syncSettingsDerivedFields = (s: Record<string, any>) => ({
+    ...s,
+    supportPhone: String(s.contact?.phone ?? s.supportPhone ?? ''),
+    freeShippingThreshold: Math.max(
+      0,
+      Math.round(Number(s.checkout?.freeShippingThreshold ?? s.freeShippingThreshold ?? 0))
+    ),
+    announcementText: String(s.messages?.announcementText ?? s.announcementText ?? ''),
+  });
+
+  const loadFullStoreSettings = async () => {
+    const defaults = buildDefaultGeneralStoreSettings();
+    const { data, error } = await supabase
+      .from('store_settings')
+      .select('key, value, updated_at')
+      .in('key', [
+        'general_settings',
+        'admin_notification_settings',
+        'support_phone',
+        'free_shipping_threshold',
+        'announcement_text',
+      ]);
+    if (error) throw error;
+
+    const map = new Map<string, any>((data || []).map((row: any) => [row.key, row.value]));
+    const general = map.get('general_settings') || {};
+    const adminNotif = map.get('admin_notification_settings') || {};
+    let merged = deepMergeSettings(defaults, general);
+    if (adminNotif && typeof adminNotif === 'object') {
+      const notifPayload = adminNotif.notifications || adminNotif;
+      merged = deepMergeSettings(merged, { notifications: notifPayload });
+    }
+    if (typeof map.get('support_phone') === 'string' && !general?.contact?.phone) {
+      merged.contact.phone = map.get('support_phone');
+    }
+    if (
+      map.get('free_shipping_threshold') !== undefined &&
+      general?.checkout?.freeShippingThreshold === undefined
+    ) {
+      merged.checkout.freeShippingThreshold = Number(map.get('free_shipping_threshold')) || 0;
+    }
+    if (typeof map.get('announcement_text') === 'string' && !general?.messages?.announcementText) {
+      merged.messages.announcementText = map.get('announcement_text');
+    }
+    return syncSettingsDerivedFields(merged);
+  };
+
+  const persistFullStoreSettings = async (settings: Record<string, any>) => {
+    const synced = syncSettingsDerivedFields(settings);
+    const now = new Date().toISOString();
+    const { notifications, ...publicOnlySettings } = synced;
+
+    const rows = [
+      { key: 'general_settings', value: publicOnlySettings, updated_at: now },
+      { key: 'admin_notification_settings', value: notifications, updated_at: now },
+      { key: 'support_phone', value: synced.supportPhone, updated_at: now },
+      { key: 'free_shipping_threshold', value: synced.freeShippingThreshold, updated_at: now },
+      { key: 'announcement_text', value: synced.announcementText, updated_at: now },
+    ];
+
+    const { error } = await supabase.from('store_settings').upsert(rows, { onConflict: 'key' });
+    if (error) throw error;
+
+    // Sync checkout shipping methods (tehran_courier, tipax, pishtaz) with public.shipping_methods
+    if (Array.isArray(synced.checkout?.shippingMethods)) {
+      for (const sm of synced.checkout.shippingMethods) {
+        if (!sm?.code) continue;
+        await supabase.from('shipping_methods').upsert(
+          {
+            code: String(sm.code),
+            name_fa: String(sm.label || sm.code),
+            description_fa: String(sm.description || ''),
+            is_express: sm.deliverySlot === 'express',
+            base_cost_toman: Math.max(0, Math.round(Number(sm.baseCostToman || 0))),
+            free_above_toman:
+              sm.freeAboveToman !== null && sm.freeAboveToman !== undefined
+                ? Math.max(0, Math.round(Number(sm.freeAboveToman)))
+                : null,
+            estimated_days: String(sm.estimatedDays || ''),
+            supported_cities: sm.tehranOnly ? ['تهران'] : [],
+            is_active: sm.isActive !== false,
+            sort_order: Math.floor(Number(sm.sortOrder || 1)),
+            updated_at: now,
+          },
+          { onConflict: 'code' }
+        );
+      }
+    }
+
+    return synced;
+  };
+
+  router.get('/settings', async (_req, res, next) => {
+    try {
+      const settings = await loadFullStoreSettings();
+      res.json({ settings, providerStatus: buildProviderStatus() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const saveSettingsHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const patch = req.body && typeof req.body === 'object' ? req.body : {};
+      const current = await loadFullStoreSettings();
+      const merged = syncSettingsDerivedFields(deepMergeSettings(current, patch));
+
+      if (!merged.identity?.storeName || String(merged.identity.storeName).trim().length < 2) {
+        res.status(400).json({ error: 'نام فارسی فروشگاه الزامی است.' });
+        return;
+      }
+      if (
+        !isSafeStoreUrlServer(merged.identity?.logoUrl, { allowDataImage: true }) ||
+        !isSafeStoreUrlServer(merged.identity?.faviconUrl, { allowFaviconData: true }) ||
+        !isSafeStoreUrlServer(merged.contact?.mapUrl) ||
+        !isSafeStoreUrlServer(merged.messages?.announcementLink)
+      ) {
+        res.status(400).json({ error: 'یک یا چند نشانی URL واردشده معتبر یا ایمن نیست.' });
+        return;
+      }
+      if (
+        !isSimpleEmailServer(merged.contact?.email) ||
+        !isSimpleEmailServer(merged.contact?.supportEmail) ||
+        !isSimpleEmailServer(merged.notifications?.email?.fromEmail) ||
+        !isSimpleEmailServer(merged.notifications?.email?.replyToEmail)
+      ) {
+        res.status(400).json({ error: 'فرمت یک یا چند نشانی ایمیل معتبر نیست.' });
+        return;
+      }
+      const taxRate = Number(merged.currencyAndTax?.tax?.ratePercent ?? 0);
+      if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 50) {
+        res.status(400).json({ error: 'نرخ مالیات باید بین ۰ تا ۵۰ درصد باشد.' });
+        return;
+      }
+      const autoplay = Number(merged.homepage?.heroAutoplaySeconds ?? 6);
+      if (!Number.isInteger(autoplay) || autoplay < 2 || autoplay > 20) {
+        res.status(400).json({ error: 'زمان تعویض خودکار اسلایدر باید بین ۲ تا ۲۰ ثانیه باشد.' });
+        return;
+      }
+
+      const saved = await persistFullStoreSettings(merged);
+      await logAction(req, 'store_settings.update', 'store_settings', 'general_settings', {
+        maintenanceEnabled: Boolean(saved.maintenance?.enabled),
+        freeShippingThreshold: saved.freeShippingThreshold,
+      });
+
+      res.json({ settings: saved, providerStatus: buildProviderStatus() });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.put('/settings', saveSettingsHandler);
+  router.patch('/settings', saveSettingsHandler);
+
+  router.post('/settings/reset', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const defaults = buildDefaultGeneralStoreSettings();
+      const saved = await persistFullStoreSettings(defaults);
+      await logAction(req, 'store_settings.reset', 'store_settings', 'general_settings');
+      res.json({ settings: saved, providerStatus: buildProviderStatus() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Promotional Banners (/api/admin/banners -> public.cms_banners)
+  const mapBannerRow = (row: any) => ({
+    id: String(row.id),
+    title: String(row.title_fa ?? row.title ?? ''),
+    subtitle: String(row.subtitle_fa ?? row.subtitle ?? ''),
+    imageUrl: String(row.image_url ?? row.imageUrl ?? ''),
+    linkUrl: String(row.link_url ?? row.linkUrl ?? ''),
+    ctaLabel: String(row.cta_label ?? row.ctaLabel ?? ''),
+    placement: String(row.placement || 'home_middle'),
+    sortOrder: Number(row.sort_order ?? 1),
+    isActive: row.is_active !== false,
+    badgeText: String(row.badge_text ?? row.badgeText ?? ''),
+    createdAt: row.created_at ?? undefined,
+    updatedAt: row.updated_at ?? undefined,
+  });
+
+  const ALLOWED_BANNER_PLACEMENTS = new Set([
+    'top_bar',
+    'home_middle',
+    'home_bottom',
+    'catalog_top',
+  ]);
+
+  const listAllBanners = async () => {
+    const { data, error } = await supabase
+      .from('cms_banners')
+      .select('*')
+      .order('sort_order', { ascending: true });
+    if (error) throw error;
+    return (data || []).map(mapBannerRow);
+  };
+
+  router.get('/banners', async (_req, res, next) => {
+    try {
+      const banners = await listAllBanners();
+      res.json({ banners });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/banners', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const b = req.body || {};
+      const title = String(b.title ?? b.titleFa ?? '').trim();
+      const imageUrl = String(b.imageUrl ?? b.image_url ?? '').trim();
+      const linkUrl = String(b.linkUrl ?? b.link_url ?? '').trim();
+      const placement = String(b.placement || 'home_middle').trim();
+
+      if (title.length < 2 || !imageUrl) {
+        res.status(400).json({ error: 'عنوان و تصویر بنر الزامی است.' });
+        return;
+      }
+      if (!isSafeStoreUrlServer(imageUrl, { allowDataImage: true }) || !isSafeStoreUrlServer(linkUrl)) {
+        res.status(400).json({ error: 'نشانی تصویر یا لینک هدف بنر معتبر نیست.' });
+        return;
+      }
+      if (!ALLOWED_BANNER_PLACEMENTS.has(placement)) {
+        res.status(400).json({ error: 'جایگاه نمایش بنر نامعتبر است.' });
+        return;
+      }
+
+      const payload = {
+        title_fa: title,
+        subtitle_fa: b.subtitle ?? b.subtitleFa ?? '',
+        image_url: imageUrl,
+        link_url: linkUrl,
+        cta_label: String(b.ctaLabel ?? b.cta_label ?? ''),
+        badge_text: String(b.badgeText ?? b.badge_text ?? ''),
+        placement,
+        sort_order: Math.max(0, Math.floor(Number(b.sortOrder ?? b.sort_order ?? 1))),
+        is_active: b.isActive !== false,
+      };
+
+      const { data, error } = await supabase.from('cms_banners').insert(payload).select('*').single();
+      if (error) throw error;
+      const banner = mapBannerRow(data);
+      const banners = await listAllBanners();
+      await logAction(req, 'cms.banner_create', 'cms_banner', banner.id, { placement, title });
+      res.status(201).json({ banner, banners });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const updateStoreBannerHandler = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const b = req.body || {};
+      const patch: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+      };
+
+      if (b.title !== undefined || b.titleFa !== undefined) {
+        const title = String(b.title ?? b.titleFa ?? '').trim();
+        if (title.length < 2) {
+          res.status(400).json({ error: 'عنوان بنر باید حداقل ۲ کاراکتر باشد.' });
+          return;
+        }
+        patch.title_fa = title;
+      }
+      if (b.subtitle !== undefined || b.subtitleFa !== undefined) {
+        patch.subtitle_fa = String(b.subtitle ?? b.subtitleFa ?? '');
+      }
+      if (b.imageUrl !== undefined || b.image_url !== undefined) {
+        const imageUrl = String(b.imageUrl ?? b.image_url ?? '').trim();
+        if (!imageUrl || !isSafeStoreUrlServer(imageUrl, { allowDataImage: true })) {
+          res.status(400).json({ error: 'نشانی تصویر بنر معتبر نیست.' });
+          return;
+        }
+        patch.image_url = imageUrl;
+      }
+      if (b.linkUrl !== undefined || b.link_url !== undefined) {
+        const linkUrl = String(b.linkUrl ?? b.link_url ?? '').trim();
+        if (!isSafeStoreUrlServer(linkUrl)) {
+          res.status(400).json({ error: 'لینک هدف بنر معتبر نیست.' });
+          return;
+        }
+        patch.link_url = linkUrl;
+      }
+      if (b.ctaLabel !== undefined || b.cta_label !== undefined) {
+        patch.cta_label = String(b.ctaLabel ?? b.cta_label ?? '');
+      }
+      if (b.badgeText !== undefined || b.badge_text !== undefined) {
+        patch.badge_text = String(b.badgeText ?? b.badge_text ?? '');
+      }
+      if (b.placement !== undefined) {
+        const placement = String(b.placement).trim();
+        if (!ALLOWED_BANNER_PLACEMENTS.has(placement)) {
+          res.status(400).json({ error: 'جایگاه نمایش بنر نامعتبر است.' });
+          return;
+        }
+        patch.placement = placement;
+      }
+      if (b.sortOrder !== undefined || b.sort_order !== undefined) {
+        patch.sort_order = Math.max(0, Math.floor(Number(b.sortOrder ?? b.sort_order ?? 0)));
+      }
+      if (b.isActive !== undefined || b.is_active !== undefined) {
+        patch.is_active = Boolean(b.isActive ?? b.is_active);
+      }
+
+      const { data, error } = await supabase
+        .from('cms_banners')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw error;
+      const banner = mapBannerRow(data);
+      const banners = await listAllBanners();
+      await logAction(req, 'cms.banner_update', 'cms_banner', id);
+      res.json({ banner, banners });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.patch('/banners/:id', updateStoreBannerHandler);
+  router.put('/banners/:id', updateStoreBannerHandler);
+
+  router.delete('/banners/:id', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const { error } = await supabase.from('cms_banners').delete().eq('id', id);
+      if (error) throw error;
+      const banners = await listAllBanners();
+      await logAction(req, 'cms.banner_delete', 'cms_banner', id);
+      res.json({ ok: true, id, banners });
     } catch (err) {
       next(err);
     }

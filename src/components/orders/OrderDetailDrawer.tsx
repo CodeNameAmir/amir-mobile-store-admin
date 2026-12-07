@@ -455,6 +455,14 @@ export function OrderDetailDrawer({
                         </span>
                       </p>
                     )}
+                    {typeof order.taxAmount === 'number' && order.taxAmount > 0 && (
+                      <p className="text-[#52565e]">
+                        مالیات:{' '}
+                        <span className="font-medium text-[#111315]">
+                          {formatToman(order.taxAmount)}
+                        </span>
+                      </p>
+                    )}
                     <p className="text-[#52565e]">
                       هزینه ارسال:{' '}
                       <span className="font-medium text-[#111315]">

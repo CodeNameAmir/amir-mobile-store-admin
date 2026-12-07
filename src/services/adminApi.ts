@@ -72,7 +72,11 @@ import type {
   StockMovement,
   StockMovementInput,
   StockMovementType,
+  StoreBannerInput,
+  StoreBannerItem,
+  StoreProviderStatus,
   StoreSettingEntry,
+  StoreSettings,
   SupplierInput,
   SupplierItem,
   SupportTicket,
@@ -97,6 +101,7 @@ import {
 } from './apiClient';
 import { invalidateCachePrefix } from './adminCache';
 import { computeDiscountPercent } from '../utils/formatters';
+import { syncDerivedRootFields } from '../utils/storeSettings';
 import {
   normalizeAdminNotification,
   normalizeAuditLogEntry,
@@ -128,6 +133,7 @@ import {
   normalizeRbacRole,
   normalizeShippingMethod,
   normalizeStockMovement,
+  normalizeStoreBannerItem,
   normalizeStoreSettings,
   normalizeSupplier,
   normalizeSupportTicket,
@@ -139,6 +145,7 @@ import {
   parseAuthMeResponse,
   parseDashboardResponse,
   parseEntityWrapper,
+  parseGeneralStoreSettingsResponse,
   parseListWithTotal,
   parsePaginatedResponse,
 } from './adminParsers';
@@ -2668,6 +2675,152 @@ export const adminApi = {
       baseUrl: '',
       body: JSON.stringify(payload),
     });
+  },
+
+  // Section 26: General Store Settings & Provider Status
+  async getGeneralStoreSettings(): Promise<{
+    settings: StoreSettings;
+    providerStatus: StoreProviderStatus;
+  }> {
+    const raw = await requestJson<unknown>('/api/admin/settings');
+    return parseGeneralStoreSettingsResponse(raw);
+  },
+
+  async updateGeneralStoreSettings(
+    payload: Partial<StoreSettings> | StoreSettings
+  ): Promise<{
+    settings: StoreSettings;
+    providerStatus: StoreProviderStatus;
+  }> {
+    const isFull =
+      'identity' in payload &&
+      'contact' in payload &&
+      'checkout' in payload &&
+      'messages' in payload &&
+      payload.identity &&
+      payload.contact &&
+      payload.checkout &&
+      payload.messages;
+
+    const prepared: Partial<StoreSettings> | StoreSettings = isFull
+      ? syncDerivedRootFields(payload as StoreSettings)
+      : {
+          ...payload,
+          ...(payload.contact?.phone !== undefined ? { supportPhone: payload.contact.phone } : {}),
+          ...(payload.checkout?.freeShippingThreshold !== undefined
+            ? { freeShippingThreshold: payload.checkout.freeShippingThreshold }
+            : {}),
+          ...(payload.messages?.announcementText !== undefined
+            ? { announcementText: payload.messages.announcementText }
+            : {}),
+        };
+
+    const body = JSON.stringify(prepared);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: '/api/admin/settings', method: 'PUT', body },
+      { path: '/api/admin/settings', method: 'PATCH', body },
+    ]);
+    invalidateCachePrefix('store-settings:');
+    invalidateCachePrefix('shipping-methods:');
+    invalidateCachePrefix('audit-logs:');
+    return parseGeneralStoreSettingsResponse(raw);
+  },
+
+  async resetGeneralStoreSettings(): Promise<{
+    settings: StoreSettings;
+    providerStatus: StoreProviderStatus;
+  }> {
+    const raw = await requestJson<unknown>('/api/admin/settings/reset', {
+      method: 'POST',
+    });
+    invalidateCachePrefix('store-settings:');
+    invalidateCachePrefix('shipping-methods:');
+    invalidateCachePrefix('audit-logs:');
+    return parseGeneralStoreSettingsResponse(raw);
+  },
+
+  // Section 26: Promotional CMS Banners (/api/admin/banners)
+  async listStoreBanners(): Promise<{ banners: StoreBannerItem[] }> {
+    const raw = await requestJson<unknown>('/api/admin/banners');
+    const { items } = parseListWithTotal(
+      raw,
+      ['banners'],
+      normalizeStoreBannerItem,
+      'پاسخ سرور برای فهرست بنرهای تبلیغاتی معتبر نیست.'
+    );
+    return {
+      banners: [...items].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  },
+
+  async createStoreBanner(
+    input: StoreBannerInput
+  ): Promise<{ banner: StoreBannerItem; banners: StoreBannerItem[] }> {
+    const raw = await requestJson<Record<string, unknown>>('/api/admin/banners', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    invalidateCachePrefix('cms-banners:');
+    invalidateCachePrefix('audit-logs:');
+    const banner = parseEntityWrapper(
+      raw,
+      ['banner', 'data'],
+      normalizeStoreBannerItem,
+      'پاسخ سرور پس از ایجاد بنر تبلیغاتی معتبر نیست.'
+    );
+    const banners = Array.isArray(raw.banners)
+      ? raw.banners
+          .map((item, idx) => normalizeStoreBannerItem(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : [banner];
+    return { banner, banners };
+  },
+
+  async updateStoreBanner(
+    id: string,
+    patch: Partial<StoreBannerInput>
+  ): Promise<{ banner: StoreBannerItem; banners: StoreBannerItem[] }> {
+    const encoded = encodeURIComponent(id);
+    const body = JSON.stringify(patch);
+    const raw = await requestWithRouteFallbacks<Record<string, unknown>>([
+      { path: `/api/admin/banners/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/banners/${encoded}`, method: 'PUT', body },
+    ]);
+    invalidateCachePrefix('cms-banners:');
+    invalidateCachePrefix('audit-logs:');
+    const banner = parseEntityWrapper(
+      raw,
+      ['banner', 'data'],
+      normalizeStoreBannerItem,
+      'پاسخ سرور پس از ویرایش بنر تبلیغاتی معتبر نیست.'
+    );
+    const banners = Array.isArray(raw.banners)
+      ? raw.banners
+          .map((item, idx) => normalizeStoreBannerItem(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : [banner];
+    return { banner, banners };
+  },
+
+  async deleteStoreBanner(
+    id: string
+  ): Promise<{ ok: boolean; id: string; banners?: StoreBannerItem[] }> {
+    const raw = await requestJson<Record<string, unknown>>(
+      `/api/admin/banners/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    invalidateCachePrefix('cms-banners:');
+    invalidateCachePrefix('audit-logs:');
+    const banners = Array.isArray(raw.banners)
+      ? raw.banners
+          .map((item, idx) => normalizeStoreBannerItem(item, idx))
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : undefined;
+    return {
+      ok: raw.ok !== false,
+      id: typeof raw.id === 'string' ? raw.id : id,
+      ...(banners ? { banners } : {}),
+    };
   },
 };
 

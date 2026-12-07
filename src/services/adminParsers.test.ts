@@ -23,6 +23,7 @@ import {
   normalizeRbacRole,
   normalizeShippingMethod,
   normalizeStockMovement,
+  normalizeStoreBannerItem,
   normalizeStoreSettings,
   normalizeSupplier,
   normalizeSupportTicket,
@@ -32,6 +33,7 @@ import {
   normalizeWarranty,
   parseAdminMeResponse,
   parseDashboardResponse,
+  parseGeneralStoreSettingsResponse,
   parseListWithTotal,
   parsePaginatedResponse,
 } from './adminParsers';
@@ -790,6 +792,72 @@ test('normalizeCoupon parses product-specific restrictions and normalizeNotifica
   assert.deepEqual(customModeLog.channels, ['sms']);
   assert.equal(customModeLog.failedCount, 1);
 });
+
+test('parseGeneralStoreSettingsResponse, normalizeStoreBannerItem, and order taxAmount handle snake_case and array fallbacks', () => {
+  const orderWithTax = normalizeOrder({
+    order_code: 'AMIR-9900',
+    tax_amount: 1_250_000,
+    total_amount: 13_750_000,
+  });
+  assert.equal(orderWithTax.taxAmount, 1_250_000);
+
+  const structured = parseGeneralStoreSettingsResponse({
+    settings: {
+      identity: { store_name: 'موبایل امیر پرو', store_name_en: 'Amir Pro' },
+      contact: { phone: '021-77889900' },
+      checkout: { free_shipping_threshold: 8_000_000, allow_guest_checkout: false },
+      currency_and_tax: {
+        price_display_unit: 'thousand_toman',
+        default_numeral_mode: 'en',
+        tax: { enabled: true, rate_percent: 10, included_in_prices: false },
+      },
+      messages: { announcement_text: 'جشنواره ویژه پاییز' },
+    },
+    providerStatus: {
+      email: { resendConfigured: true, fromAddress: 'mail@codenameamir.ir', usingTestSender: false },
+      sms: { smsConfigured: true, provider: 'kavenegar', sender: '10008663' },
+    },
+  });
+
+  assert.equal(structured.settings.identity.storeName, 'موبایل امیر پرو');
+  assert.equal(structured.settings.supportPhone, '021-77889900');
+  assert.equal(structured.settings.freeShippingThreshold, 8_000_000);
+  assert.equal(structured.settings.announcementText, 'جشنواره ویژه پاییز');
+  assert.equal(structured.settings.checkout.allowGuestCheckout, false);
+  assert.equal(structured.settings.currencyAndTax.priceDisplayUnit, 'thousand_toman');
+  assert.equal(structured.settings.currencyAndTax.tax.enabled, true);
+  assert.equal(structured.providerStatus.email.resendConfigured, true);
+  assert.equal(structured.providerStatus.sms.provider, 'kavenegar');
+
+  const arrayFallback = parseGeneralStoreSettingsResponse([
+    { key: 'general_settings', value: { identity: { storeName: 'فروشگاه تست' } } },
+    { key: 'admin_notification_settings', value: { sms: { enabled: true, provider: 'smsir' } } },
+    { key: 'support_phone', value: '021-11223344' },
+  ]);
+  assert.equal(arrayFallback.settings.identity.storeName, 'فروشگاه تست');
+  assert.equal(arrayFallback.settings.notifications.sms.enabled, true);
+  assert.equal(arrayFallback.settings.notifications.sms.provider, 'smsir');
+  assert.equal(arrayFallback.settings.supportPhone, '021-11223344');
+
+  const banner = normalizeStoreBannerItem({
+    id: 'ban-1',
+    title_fa: 'بنر صفحه اول',
+    subtitle_fa: 'توضیح',
+    image_url: '/banner.webp',
+    link_url: '/catalog',
+    cta_label: 'خرید کنید',
+    badge_text: 'جدید',
+    placement: 'home_bottom',
+    sort_order: 2,
+    is_active: true,
+  });
+  assert.equal(banner.title, 'بنر صفحه اول');
+  assert.equal(banner.ctaLabel, 'خرید کنید');
+  assert.equal(banner.badgeText, 'جدید');
+  assert.equal(banner.placement, 'home_bottom');
+  assert.equal(banner.sortOrder, 2);
+});
+
 
 
 

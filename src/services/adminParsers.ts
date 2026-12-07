@@ -66,7 +66,16 @@ import type {
   StockMovement,
   StockMovementType,
   StorageVariant,
+  StoreBannerItem,
+  StoreBannerPlacement,
+  StoreFooterLinkItem,
+  StoreHolidayItem,
+  StoreMenuLinkItem,
+  StorePaymentMethodConfig,
+  StoreProviderStatus,
   StoreSettingEntry,
+  StoreSettings,
+  StoreShippingMethodConfig,
   SupplierItem,
   SupportTicket,
   TechnicalAttribute,
@@ -84,6 +93,11 @@ import {
   NOTIFICATION_CHANNELS,
   NOTIFICATION_EVENT_TYPES,
 } from '../utils/notifications';
+import {
+  createDefaultStoreProviderStatus,
+  createDefaultStoreSettings,
+  syncDerivedRootFields,
+} from '../utils/storeSettings';
 import { ApiError } from './apiClient';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -834,6 +848,9 @@ export function normalizeOrder(raw: unknown): OrderRecord {
     productDiscount: toFiniteNumber(row.productDiscount ?? row.discount_total, 0),
     couponDiscount: toFiniteNumber(row.couponDiscount ?? row.coupon_discount, 0),
     shippingCost: toFiniteNumber(row.shippingCost ?? row.shipping_cost, 0),
+    ...(toOptionalFiniteNumber(row.taxAmount ?? row.tax_amount) !== null
+      ? { taxAmount: Math.max(0, Math.round(toFiniteNumber(row.taxAmount ?? row.tax_amount, 0))) }
+      : {}),
     totalAmount: toFiniteNumber(
       row.totalAmount ??
         row.total_amount ??
@@ -1756,6 +1773,469 @@ export function normalizeStoreSettings(raw: unknown): StoreSettingEntry[] {
   return Object.entries(mapSource)
     .filter(([k]) => !['ok', 'success', 'updated', 'total'].includes(k))
     .map(([key, value]) => ({ key, value }));
+}
+
+function normalizeStoreHolidays(raw: unknown): StoreHolidayItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx): StoreHolidayItem | null => {
+      if (!isRecord(item)) return null;
+      return {
+        id: toStringSafe(item.id, `hol-${idx + 1}`),
+        dateJalali: toStringSafe(item.dateJalali ?? item.date_jalali, ''),
+        title: toStringSafe(item.title, ''),
+        isActive: toBooleanSafe(item.isActive ?? item.is_active, true),
+      };
+    })
+    .filter((item): item is StoreHolidayItem => item !== null);
+}
+
+function normalizeStorePaymentMethods(
+  raw: unknown,
+  fallback: StorePaymentMethodConfig[]
+): StorePaymentMethodConfig[] {
+  if (!Array.isArray(raw) || raw.length === 0) return fallback.map((m) => ({ ...m }));
+  return raw
+    .map((item, idx): StorePaymentMethodConfig | null => {
+      if (!isRecord(item)) return null;
+      const id = toStringSafe(item.id, fallback[idx]?.id ?? `pm-${idx + 1}`).trim();
+      if (!id) return null;
+      const def = fallback.find((f) => f.id === id) ?? fallback[idx];
+      return {
+        id,
+        label: toStringSafe(item.label, def?.label ?? id),
+        description: toStringSafe(item.description, def?.description ?? ''),
+        badgeText: toStringSafe(item.badgeText ?? item.badge_text, def?.badgeText ?? ''),
+        isActive: toBooleanSafe(item.isActive ?? item.is_active, def?.isActive ?? true),
+        minAmount:
+          item.minAmount !== undefined || item.min_amount !== undefined
+            ? toOptionalFiniteNumber(item.minAmount ?? item.min_amount)
+            : def?.minAmount ?? null,
+        maxAmount:
+          item.maxAmount !== undefined || item.max_amount !== undefined
+            ? toOptionalFiniteNumber(item.maxAmount ?? item.max_amount)
+            : def?.maxAmount ?? null,
+      };
+    })
+    .filter((item): item is StorePaymentMethodConfig => item !== null);
+}
+
+function normalizeStoreShippingMethods(
+  raw: unknown,
+  fallback: StoreShippingMethodConfig[]
+): StoreShippingMethodConfig[] {
+  if (!Array.isArray(raw) || raw.length === 0) return fallback.map((m) => ({ ...m }));
+  return raw
+    .map((item, idx): StoreShippingMethodConfig | null => {
+      if (!isRecord(item)) return null;
+      const code = toStringSafe(item.code, fallback[idx]?.code ?? `ship_${idx + 1}`).trim();
+      const def = fallback.find((f) => f.code === code) ?? fallback[idx];
+      const slotRaw = toStringSafe(item.deliverySlot ?? item.delivery_slot, def?.deliverySlot ?? 'standard');
+      return {
+        id: toStringSafe(item.id, def?.id ?? `ship-${idx + 1}`),
+        code,
+        label: toStringSafe(item.label ?? item.nameFa ?? item.name_fa, def?.label ?? code),
+        description: toStringSafe(item.description ?? item.descriptionFa ?? item.description_fa, def?.description ?? ''),
+        deliverySlot: slotRaw === 'express' ? 'express' : 'standard',
+        baseCostToman: Math.max(0, Math.round(toFiniteNumber(item.baseCostToman ?? item.base_cost_toman, def?.baseCostToman ?? 0))),
+        freeAboveToman:
+          item.freeAboveToman !== undefined || item.free_above_toman !== undefined
+            ? toOptionalFiniteNumber(item.freeAboveToman ?? item.free_above_toman)
+            : def?.freeAboveToman ?? null,
+        estimatedDays: toStringSafe(item.estimatedDays ?? item.estimated_days, def?.estimatedDays ?? ''),
+        tehranOnly: toBooleanSafe(item.tehranOnly ?? item.tehran_only, def?.tehranOnly ?? false),
+        isActive: toBooleanSafe(item.isActive ?? item.is_active, def?.isActive ?? true),
+        sortOrder: Math.floor(toFiniteNumber(item.sortOrder ?? item.sort_order, def?.sortOrder ?? idx + 1)),
+      };
+    })
+    .filter((item): item is StoreShippingMethodConfig => item !== null)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+function normalizeStoreMenuLinks(
+  raw: unknown,
+  fallback: StoreMenuLinkItem[]
+): StoreMenuLinkItem[] {
+  if (!Array.isArray(raw)) return fallback.map((l) => ({ ...l }));
+  return raw
+    .map((item, idx): StoreMenuLinkItem | null => {
+      if (!isRecord(item)) return null;
+      const categoryId = toOptionalString(item.categoryId ?? item.category_id);
+      const accent = toOptionalString(item.accent);
+      return {
+        id: toStringSafe(item.id, `menu-${idx + 1}`),
+        label: toStringSafe(item.label, ''),
+        href: toStringSafe(item.href, '/catalog'),
+        ...(categoryId ? { categoryId } : {}),
+        ...(accent ? { accent } : {}),
+        isActive: toBooleanSafe(item.isActive ?? item.is_active, true),
+        sortOrder: Math.floor(toFiniteNumber(item.sortOrder ?? item.sort_order, idx + 1)),
+        openInNewTab: toBooleanSafe(item.openInNewTab ?? item.open_in_new_tab, false),
+      };
+    })
+    .filter((item): item is StoreMenuLinkItem => item !== null)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+function normalizeStoreFooterLinks(
+  raw: unknown,
+  fallback: StoreFooterLinkItem[]
+): StoreFooterLinkItem[] {
+  if (!Array.isArray(raw)) return fallback.map((l) => ({ ...l }));
+  return raw
+    .map((item, idx): StoreFooterLinkItem | null => {
+      if (!isRecord(item)) return null;
+      return {
+        id: toStringSafe(item.id, `flink-${idx + 1}`),
+        label: toStringSafe(item.label, ''),
+        href: toStringSafe(item.href, '/'),
+        isActive: toBooleanSafe(item.isActive ?? item.is_active, true),
+      };
+    })
+    .filter((item): item is StoreFooterLinkItem => item !== null);
+}
+
+export function normalizeStoreSettingsPayload(raw: unknown): StoreSettings {
+  const defaults = createDefaultStoreSettings();
+  const root = isRecord(raw) ? raw : {};
+
+  const identityRaw = isRecord(root.identity) ? root.identity : {};
+  const contactRaw = isRecord(root.contact) ? root.contact : {};
+  const socialRaw = isRecord(contactRaw.socialLinks ?? contactRaw.social_links)
+    ? (contactRaw.socialLinks ?? contactRaw.social_links) as Record<string, unknown>
+    : {};
+  const scheduleRaw = isRecord(root.schedule) ? root.schedule : {};
+  const currencyRaw = isRecord(root.currencyAndTax ?? root.currency_and_tax)
+    ? (root.currencyAndTax ?? root.currency_and_tax) as Record<string, unknown>
+    : {};
+  const taxRaw = isRecord(currencyRaw.tax) ? currencyRaw.tax : {};
+  const checkoutRaw = isRecord(root.checkout) ? root.checkout : {};
+  const notificationsRaw = isRecord(root.notifications) ? root.notifications : {};
+  const smsRaw = isRecord(notificationsRaw.sms) ? notificationsRaw.sms : {};
+  const emailRaw = isRecord(notificationsRaw.email) ? notificationsRaw.email : {};
+  const homepageRaw = isRecord(root.homepage) ? root.homepage : {};
+  const menusRaw = isRecord(root.menus) ? root.menus : {};
+  const footerRaw = isRecord(root.footer) ? root.footer : {};
+  const maintenanceRaw = isRecord(root.maintenance) ? root.maintenance : {};
+  const messagesRaw = isRecord(root.messages) ? root.messages : {};
+
+  const rootPhone = toOptionalString(root.supportPhone ?? root.support_phone);
+  const rootFreeShip = toOptionalFiniteNumber(
+    root.freeShippingThreshold ?? root.free_shipping_threshold
+  );
+  const rootAnnouncement = toOptionalString(root.announcementText ?? root.announcement_text);
+
+  const currencyCodeRaw = toStringSafe(
+    currencyRaw.currencyCode ?? currencyRaw.currency_code,
+    defaults.currencyAndTax.currencyCode
+  );
+  const priceDisplayUnitRaw = toStringSafe(
+    currencyRaw.priceDisplayUnit ?? currencyRaw.price_display_unit,
+    defaults.currencyAndTax.priceDisplayUnit
+  );
+  const numeralRaw = toStringSafe(
+    currencyRaw.defaultNumeralMode ?? currencyRaw.default_numeral_mode,
+    defaults.currencyAndTax.defaultNumeralMode
+  );
+  const smsProviderRaw = toStringSafe(smsRaw.provider, defaults.notifications.sms.provider);
+
+  const merged: StoreSettings = {
+    identity: {
+      storeName: toStringSafe(identityRaw.storeName ?? identityRaw.store_name, defaults.identity.storeName),
+      storeNameEn: toStringSafe(identityRaw.storeNameEn ?? identityRaw.store_name_en, defaults.identity.storeNameEn),
+      tagline: toStringSafe(identityRaw.tagline, defaults.identity.tagline),
+      logoUrl: toStringSafe(identityRaw.logoUrl ?? identityRaw.logo_url, defaults.identity.logoUrl),
+      faviconUrl: toStringSafe(identityRaw.faviconUrl ?? identityRaw.favicon_url, defaults.identity.faviconUrl),
+    },
+    contact: {
+      phone: toStringSafe(contactRaw.phone, rootPhone ?? defaults.contact.phone),
+      secondaryPhone: toStringSafe(contactRaw.secondaryPhone ?? contactRaw.secondary_phone, defaults.contact.secondaryPhone),
+      email: toStringSafe(contactRaw.email, defaults.contact.email),
+      supportEmail: toStringSafe(contactRaw.supportEmail ?? contactRaw.support_email, defaults.contact.supportEmail),
+      addressFa: toStringSafe(contactRaw.addressFa ?? contactRaw.address_fa, defaults.contact.addressFa),
+      postalCode: toStringSafe(contactRaw.postalCode ?? contactRaw.postal_code, defaults.contact.postalCode),
+      mapUrl: toStringSafe(contactRaw.mapUrl ?? contactRaw.map_url, defaults.contact.mapUrl),
+      socialLinks: {
+        instagram: toStringSafe(socialRaw.instagram, defaults.contact.socialLinks.instagram),
+        telegram: toStringSafe(socialRaw.telegram, defaults.contact.socialLinks.telegram),
+        whatsapp: toStringSafe(socialRaw.whatsapp, defaults.contact.socialLinks.whatsapp),
+        aparat: toStringSafe(socialRaw.aparat, defaults.contact.socialLinks.aparat),
+        youtube: toStringSafe(socialRaw.youtube, defaults.contact.socialLinks.youtube),
+        linkedin: toStringSafe(socialRaw.linkedin, defaults.contact.socialLinks.linkedin),
+        twitter: toStringSafe(socialRaw.twitter, defaults.contact.socialLinks.twitter),
+        website: toStringSafe(socialRaw.website, defaults.contact.socialLinks.website),
+      },
+    },
+    schedule: {
+      workingDaysFa: toStringSafe(scheduleRaw.workingDaysFa ?? scheduleRaw.working_days_fa, defaults.schedule.workingDaysFa),
+      workingHoursFa: toStringSafe(scheduleRaw.workingHoursFa ?? scheduleRaw.working_hours_fa, defaults.schedule.workingHoursFa),
+      supportHoursFa: toStringSafe(scheduleRaw.supportHoursFa ?? scheduleRaw.support_hours_fa, defaults.schedule.supportHoursFa),
+      holidayNotice: toStringSafe(scheduleRaw.holidayNotice ?? scheduleRaw.holiday_notice, defaults.schedule.holidayNotice),
+      holidays: normalizeStoreHolidays(scheduleRaw.holidays),
+    },
+    currencyAndTax: {
+      currencyCode: currencyCodeRaw === 'IRR' ? 'IRR' : 'IRT',
+      currencyLabel: toStringSafe(currencyRaw.currencyLabel ?? currencyRaw.currency_label, defaults.currencyAndTax.currencyLabel),
+      priceDisplayUnit:
+        priceDisplayUnitRaw === 'thousand_toman' ||
+        priceDisplayUnitRaw === 'million_toman' ||
+        priceDisplayUnitRaw === 'rial'
+          ? priceDisplayUnitRaw
+          : 'toman',
+      priceDisplaySuffix: toStringSafe(
+        currencyRaw.priceDisplaySuffix ?? currencyRaw.price_display_suffix,
+        defaults.currencyAndTax.priceDisplaySuffix
+      ),
+      defaultNumeralMode: numeralRaw === 'en' ? 'en' : 'fa',
+      tax: {
+        enabled: toBooleanSafe(taxRaw.enabled, defaults.currencyAndTax.tax.enabled),
+        ratePercent: Math.min(
+          50,
+          Math.max(0, toFiniteNumber(taxRaw.ratePercent ?? taxRaw.rate_percent, defaults.currencyAndTax.tax.ratePercent))
+        ),
+        labelFa: toStringSafe(taxRaw.labelFa ?? taxRaw.label_fa, defaults.currencyAndTax.tax.labelFa),
+        includedInPrices: toBooleanSafe(
+          taxRaw.includedInPrices ?? taxRaw.included_in_prices,
+          defaults.currencyAndTax.tax.includedInPrices
+        ),
+      },
+    },
+    checkout: {
+      minOrderAmount: Math.max(
+        0,
+        Math.round(toFiniteNumber(checkoutRaw.minOrderAmount ?? checkoutRaw.min_order_amount, defaults.checkout.minOrderAmount))
+      ),
+      freeShippingThreshold: Math.max(
+        0,
+        Math.round(
+          toFiniteNumber(
+            checkoutRaw.freeShippingThreshold ?? checkoutRaw.free_shipping_threshold,
+            rootFreeShip ?? defaults.checkout.freeShippingThreshold
+          )
+        )
+      ),
+      allowGuestCheckout: toBooleanSafe(
+        checkoutRaw.allowGuestCheckout ?? checkoutRaw.allow_guest_checkout,
+        defaults.checkout.allowGuestCheckout
+      ),
+      paymentMethods: normalizeStorePaymentMethods(
+        checkoutRaw.paymentMethods ?? checkoutRaw.payment_methods,
+        defaults.checkout.paymentMethods
+      ),
+      shippingMethods: normalizeStoreShippingMethods(
+        checkoutRaw.shippingMethods ?? checkoutRaw.shipping_methods,
+        defaults.checkout.shippingMethods
+      ),
+    },
+    notifications: {
+      sms: {
+        enabled: toBooleanSafe(smsRaw.enabled, defaults.notifications.sms.enabled),
+        provider:
+          smsProviderRaw === 'kavenegar' ||
+          smsProviderRaw === 'smsir' ||
+          smsProviderRaw === 'webhook'
+            ? smsProviderRaw
+            : 'disabled',
+        senderNumber: toStringSafe(smsRaw.senderNumber ?? smsRaw.sender_number, defaults.notifications.sms.senderNumber),
+        sendOnOrderPlaced: toBooleanSafe(smsRaw.sendOnOrderPlaced ?? smsRaw.send_on_order_placed, defaults.notifications.sms.sendOnOrderPlaced),
+        sendOnPaymentResult: toBooleanSafe(smsRaw.sendOnPaymentResult ?? smsRaw.send_on_payment_result, defaults.notifications.sms.sendOnPaymentResult),
+        sendOnStatusChanged: toBooleanSafe(smsRaw.sendOnStatusChanged ?? smsRaw.send_on_status_changed, defaults.notifications.sms.sendOnStatusChanged),
+        sendOnBackInStock: toBooleanSafe(smsRaw.sendOnBackInStock ?? smsRaw.send_on_back_in_stock, defaults.notifications.sms.sendOnBackInStock),
+        orderPlacedTemplate: toStringSafe(smsRaw.orderPlacedTemplate ?? smsRaw.order_placed_template, defaults.notifications.sms.orderPlacedTemplate),
+        statusChangedTemplate: toStringSafe(smsRaw.statusChangedTemplate ?? smsRaw.status_changed_template, defaults.notifications.sms.statusChangedTemplate),
+      },
+      email: {
+        enabled: toBooleanSafe(emailRaw.enabled, defaults.notifications.email.enabled),
+        senderName: toStringSafe(emailRaw.senderName ?? emailRaw.sender_name, defaults.notifications.email.senderName),
+        fromEmail: toStringSafe(emailRaw.fromEmail ?? emailRaw.from_email, defaults.notifications.email.fromEmail),
+        replyToEmail: toStringSafe(emailRaw.replyToEmail ?? emailRaw.reply_to_email, defaults.notifications.email.replyToEmail),
+        sendOnOrderPlaced: toBooleanSafe(emailRaw.sendOnOrderPlaced ?? emailRaw.send_on_order_placed, defaults.notifications.email.sendOnOrderPlaced),
+        sendOnPaymentResult: toBooleanSafe(emailRaw.sendOnPaymentResult ?? emailRaw.send_on_payment_result, defaults.notifications.email.sendOnPaymentResult),
+        sendOnStatusChanged: toBooleanSafe(emailRaw.sendOnStatusChanged ?? emailRaw.send_on_status_changed, defaults.notifications.email.sendOnStatusChanged),
+        sendOnWelcome: toBooleanSafe(emailRaw.sendOnWelcome ?? emailRaw.send_on_welcome, defaults.notifications.email.sendOnWelcome),
+        footerSignature: toStringSafe(emailRaw.footerSignature ?? emailRaw.footer_signature, defaults.notifications.email.footerSignature),
+      },
+    },
+    homepage: {
+      heroAutoplaySeconds: Math.min(
+        20,
+        Math.max(2, Math.round(toFiniteNumber(homepageRaw.heroAutoplaySeconds ?? homepageRaw.hero_autoplay_seconds, defaults.homepage.heroAutoplaySeconds)))
+      ),
+      showHeroSlider: toBooleanSafe(homepageRaw.showHeroSlider ?? homepageRaw.show_hero_slider, defaults.homepage.showHeroSlider),
+      showCategoryStrip: toBooleanSafe(homepageRaw.showCategoryStrip ?? homepageRaw.show_category_strip, defaults.homepage.showCategoryStrip),
+      showFeaturedDeals: toBooleanSafe(homepageRaw.showFeaturedDeals ?? homepageRaw.show_featured_deals, defaults.homepage.showFeaturedDeals),
+      showSpecialDiscountBanner: toBooleanSafe(homepageRaw.showSpecialDiscountBanner ?? homepageRaw.show_special_discount_banner, defaults.homepage.showSpecialDiscountBanner),
+      showPopularProducts: toBooleanSafe(homepageRaw.showPopularProducts ?? homepageRaw.show_popular_products, defaults.homepage.showPopularProducts),
+      showBrandsSection: toBooleanSafe(homepageRaw.showBrandsSection ?? homepageRaw.show_brands_section, defaults.homepage.showBrandsSection),
+      showAnkerBanner: toBooleanSafe(homepageRaw.showAnkerBanner ?? homepageRaw.show_anker_banner, defaults.homepage.showAnkerBanner),
+      showInstallmentsBanner: toBooleanSafe(homepageRaw.showInstallmentsBanner ?? homepageRaw.show_installments_banner, defaults.homepage.showInstallmentsBanner),
+      showWhyUsSection: toBooleanSafe(homepageRaw.showWhyUsSection ?? homepageRaw.show_why_us_section, defaults.homepage.showWhyUsSection),
+      showRecentlyViewed: toBooleanSafe(homepageRaw.showRecentlyViewed ?? homepageRaw.show_recently_viewed, defaults.homepage.showRecentlyViewed),
+      showBlogSection: toBooleanSafe(homepageRaw.showBlogSection ?? homepageRaw.show_blog_section, defaults.homepage.showBlogSection),
+      showTestimonials: toBooleanSafe(homepageRaw.showTestimonials ?? homepageRaw.show_testimonials, defaults.homepage.showTestimonials),
+      featuredDealsTitle: toStringSafe(homepageRaw.featuredDealsTitle ?? homepageRaw.featured_deals_title, defaults.homepage.featuredDealsTitle),
+      featuredDealsSubtitle: toStringSafe(homepageRaw.featuredDealsSubtitle ?? homepageRaw.featured_deals_subtitle, defaults.homepage.featuredDealsSubtitle),
+      specialDiscountBannerBadge: toStringSafe(homepageRaw.specialDiscountBannerBadge ?? homepageRaw.special_discount_banner_badge, defaults.homepage.specialDiscountBannerBadge),
+      specialDiscountBannerTitle: toStringSafe(homepageRaw.specialDiscountBannerTitle ?? homepageRaw.special_discount_banner_title, defaults.homepage.specialDiscountBannerTitle),
+      specialDiscountBannerBody: toStringSafe(homepageRaw.specialDiscountBannerBody ?? homepageRaw.special_discount_banner_body, defaults.homepage.specialDiscountBannerBody),
+      popularProductsTitle: toStringSafe(homepageRaw.popularProductsTitle ?? homepageRaw.popular_products_title, defaults.homepage.popularProductsTitle),
+      brandsTitle: toStringSafe(homepageRaw.brandsTitle ?? homepageRaw.brands_title, defaults.homepage.brandsTitle),
+      blogTitle: toStringSafe(homepageRaw.blogTitle ?? homepageRaw.blog_title, defaults.homepage.blogTitle),
+    },
+    menus: {
+      headerLinks: normalizeStoreMenuLinks(
+        menusRaw.headerLinks ?? menusRaw.header_links,
+        defaults.menus.headerLinks
+      ),
+    },
+    footer: {
+      aboutTitle: toStringSafe(footerRaw.aboutTitle ?? footerRaw.about_title, defaults.footer.aboutTitle),
+      aboutText: toStringSafe(footerRaw.aboutText ?? footerRaw.about_text, defaults.footer.aboutText),
+      copyrightText: toStringSafe(footerRaw.copyrightText ?? footerRaw.copyright_text, defaults.footer.copyrightText),
+      rightTagline: toStringSafe(footerRaw.rightTagline ?? footerRaw.right_tagline, defaults.footer.rightTagline),
+      showTrustPillars: toBooleanSafe(footerRaw.showTrustPillars ?? footerRaw.show_trust_pillars, defaults.footer.showTrustPillars),
+      showNewsletter: toBooleanSafe(footerRaw.showNewsletter ?? footerRaw.show_newsletter, defaults.footer.showNewsletter),
+      newsletterTitle: toStringSafe(footerRaw.newsletterTitle ?? footerRaw.newsletter_title, defaults.footer.newsletterTitle),
+      newsletterDescription: toStringSafe(footerRaw.newsletterDescription ?? footerRaw.newsletter_description, defaults.footer.newsletterDescription),
+      quickLinks: normalizeStoreFooterLinks(footerRaw.quickLinks ?? footerRaw.quick_links, defaults.footer.quickLinks),
+      customerServiceLinks: normalizeStoreFooterLinks(
+        footerRaw.customerServiceLinks ?? footerRaw.customer_service_links,
+        defaults.footer.customerServiceLinks
+      ),
+    },
+    maintenance: {
+      enabled: toBooleanSafe(maintenanceRaw.enabled, defaults.maintenance.enabled),
+      allowAdminBypass: toBooleanSafe(maintenanceRaw.allowAdminBypass ?? maintenanceRaw.allow_admin_bypass, defaults.maintenance.allowAdminBypass),
+      title: toStringSafe(maintenanceRaw.title, defaults.maintenance.title),
+      message: toStringSafe(maintenanceRaw.message, defaults.maintenance.message),
+      expectedReturnLabel: toStringSafe(maintenanceRaw.expectedReturnLabel ?? maintenanceRaw.expected_return_label, defaults.maintenance.expectedReturnLabel),
+    },
+    messages: {
+      announcementActive: toBooleanSafe(messagesRaw.announcementActive ?? messagesRaw.announcement_active, defaults.messages.announcementActive),
+      announcementText: toStringSafe(messagesRaw.announcementText ?? messagesRaw.announcement_text, rootAnnouncement ?? defaults.messages.announcementText),
+      announcementLink: toStringSafe(messagesRaw.announcementLink ?? messagesRaw.announcement_link, defaults.messages.announcementLink),
+      topSecurityBadgeText: toStringSafe(messagesRaw.topSecurityBadgeText ?? messagesRaw.top_security_badge_text, defaults.messages.topSecurityBadgeText),
+      holidayBannerMessage: toStringSafe(messagesRaw.holidayBannerMessage ?? messagesRaw.holiday_banner_message, defaults.messages.holidayBannerMessage),
+      cartNotice: toStringSafe(messagesRaw.cartNotice ?? messagesRaw.cart_notice, defaults.messages.cartNotice),
+      checkoutNotice: toStringSafe(messagesRaw.checkoutNotice ?? messagesRaw.checkout_notice, defaults.messages.checkoutNotice),
+      emptyCartMessage: toStringSafe(messagesRaw.emptyCartMessage ?? messagesRaw.empty_cart_message, defaults.messages.emptyCartMessage),
+      orderSuccessMessage: toStringSafe(messagesRaw.orderSuccessMessage ?? messagesRaw.order_success_message, defaults.messages.orderSuccessMessage),
+      outOfStockMessage: toStringSafe(messagesRaw.outOfStockMessage ?? messagesRaw.out_of_stock_message, defaults.messages.outOfStockMessage),
+    },
+    updatedAt: toOptionalString(root.updatedAt ?? root.updated_at) ?? undefined,
+  };
+
+  return syncDerivedRootFields(merged);
+}
+
+export function normalizeStoreProviderStatus(raw: unknown): StoreProviderStatus {
+  const defaults = createDefaultStoreProviderStatus();
+  const root = isRecord(raw) ? raw : {};
+  const emailRaw = isRecord(root.email) ? root.email : {};
+  const smsRaw = isRecord(root.sms) ? root.sms : {};
+
+  return {
+    email: {
+      resendConfigured: toBooleanSafe(
+        emailRaw.resendConfigured ?? emailRaw.resend_configured,
+        defaults.email.resendConfigured
+      ),
+      fromAddress: toStringSafe(
+        emailRaw.fromAddress ?? emailRaw.from_address,
+        defaults.email.fromAddress
+      ),
+      usingTestSender: toBooleanSafe(
+        emailRaw.usingTestSender ?? emailRaw.using_test_sender,
+        defaults.email.usingTestSender
+      ),
+    },
+    sms: {
+      smsConfigured: toBooleanSafe(
+        smsRaw.smsConfigured ?? smsRaw.sms_configured,
+        defaults.sms.smsConfigured
+      ),
+      provider: toStringSafe(smsRaw.provider, defaults.sms.provider),
+      sender: toOptionalString(smsRaw.sender),
+    },
+  };
+}
+
+export function parseGeneralStoreSettingsResponse(raw: unknown): {
+  settings: StoreSettings;
+  providerStatus: StoreProviderStatus;
+} {
+  if (Array.isArray(raw)) {
+    const entries = normalizeStoreSettings(raw);
+    const map = new Map(entries.map((e) => [e.key, e.value]));
+    const generalRaw = map.get('general_settings');
+    const general: Record<string, unknown> = isRecord(generalRaw) ? generalRaw : {};
+    const adminNotifRaw = map.get('admin_notification_settings');
+    const adminNotif: Record<string, unknown> = isRecord(adminNotifRaw) ? adminNotifRaw : {};
+    const combined: Record<string, unknown> = {
+      ...general,
+      ...(isRecord(adminNotif.notifications)
+        ? { notifications: adminNotif.notifications }
+        : Object.keys(adminNotif).length > 0
+          ? { notifications: adminNotif }
+          : {}),
+    };
+    if (map.has('support_phone')) combined.supportPhone = map.get('support_phone');
+    if (map.has('free_shipping_threshold')) {
+      combined.freeShippingThreshold = map.get('free_shipping_threshold');
+    }
+    if (map.has('announcement_text')) combined.announcementText = map.get('announcement_text');
+    return {
+      settings: normalizeStoreSettingsPayload(combined),
+      providerStatus: createDefaultStoreProviderStatus(),
+    };
+  }
+
+  if (!isRecord(raw)) {
+    throw new ApiError('پاسخ سرور برای تنظیمات عمومی فروشگاه معتبر نیست.', 502, undefined, raw);
+  }
+
+  const root = isRecord(raw.data) ? raw.data : raw;
+  const settingsCandidate = root.settings;
+  if (Array.isArray(settingsCandidate)) {
+    return {
+      ...parseGeneralStoreSettingsResponse(settingsCandidate),
+      providerStatus: normalizeStoreProviderStatus(root.providerStatus ?? root.provider_status),
+    };
+  }
+
+  const settingsSource = isRecord(settingsCandidate) ? settingsCandidate : root;
+  const providerSource = root.providerStatus ?? root.provider_status;
+  return {
+    settings: normalizeStoreSettingsPayload(settingsSource),
+    providerStatus: normalizeStoreProviderStatus(providerSource),
+  };
+}
+
+export function normalizeStoreBannerItem(raw: unknown, idx = 0): StoreBannerItem {
+  const row = isRecord(raw) ? raw : {};
+  const placementRaw = toStringSafe(row.placement, 'home_middle').trim();
+  const placement: StoreBannerPlacement =
+    placementRaw === 'top_bar' ||
+    placementRaw === 'home_middle' ||
+    placementRaw === 'home_bottom' ||
+    placementRaw === 'catalog_top'
+      ? placementRaw
+      : 'home_middle';
+
+  return {
+    id: toStringSafe(row.id, `banner-${idx + 1}`),
+    title: toStringSafe(row.title ?? row.titleFa ?? row.title_fa, ''),
+    subtitle: toStringSafe(row.subtitle ?? row.subtitleFa ?? row.subtitle_fa, ''),
+    imageUrl: toStringSafe(row.imageUrl ?? row.image_url, ''),
+    linkUrl: toStringSafe(row.linkUrl ?? row.link_url, ''),
+    ctaLabel: toStringSafe(row.ctaLabel ?? row.cta_label, ''),
+    placement,
+    sortOrder: Math.max(0, Math.floor(toFiniteNumber(row.sortOrder ?? row.sort_order, idx + 1))),
+    isActive: toBooleanSafe(row.isActive ?? row.is_active, true),
+    badgeText: toStringSafe(row.badgeText ?? row.badge_text, ''),
+    createdAt: toOptionalString(row.createdAt ?? row.created_at) ?? undefined,
+    updatedAt: toOptionalString(row.updatedAt ?? row.updated_at) ?? undefined,
+  };
 }
 
 const METRIC_KEYS = [

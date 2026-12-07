@@ -602,6 +602,7 @@ export interface OrderRecord {
   productDiscount: number;
   couponDiscount: number;
   shippingCost: number;
+  taxAmount?: number;
   totalAmount: number;
   status: OrderStatus;
   paymentStatus?: OrderPaymentStatus;
@@ -653,6 +654,7 @@ export interface ManualOrderInput {
   productDiscount?: number;
   couponDiscount?: number;
   shippingCost?: number;
+  taxAmount?: number;
   totalAmount: number;
   status: OrderStatus;
   paymentStatus?: OrderPaymentStatus;
@@ -1441,4 +1443,268 @@ export interface WebVitalMetric {
   rating: WebVitalRating;
   targetText: string;
 }
+
+// General Store Settings & CMS Banners (Section 26)
+export interface StoreIdentitySettings {
+  storeName: string;
+  storeNameEn: string;
+  tagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+}
+
+export interface StoreSocialLinks {
+  instagram: string;
+  telegram: string;
+  whatsapp: string;
+  aparat: string;
+  youtube: string;
+  linkedin: string;
+  twitter: string;
+  website: string;
+}
+
+export interface StoreContactSettings {
+  phone: string;
+  secondaryPhone: string;
+  email: string;
+  supportEmail: string;
+  addressFa: string;
+  postalCode: string;
+  mapUrl: string;
+  socialLinks: StoreSocialLinks;
+}
+
+export interface StoreHolidayItem {
+  id: string;
+  dateJalali: string;
+  title: string;
+  isActive: boolean;
+}
+
+export interface StoreScheduleSettings {
+  workingDaysFa: string;
+  workingHoursFa: string;
+  supportHoursFa: string;
+  holidayNotice: string;
+  holidays: StoreHolidayItem[];
+}
+
+export type CurrencyCode = 'IRT' | 'IRR';
+export type PriceDisplayUnit = 'toman' | 'thousand_toman' | 'million_toman' | 'rial';
+export type NumeralMode = 'fa' | 'en';
+
+export interface StoreTaxSettings {
+  enabled: boolean;
+  ratePercent: number;
+  labelFa: string;
+  includedInPrices: boolean;
+}
+
+export interface StoreCurrencyAndTaxSettings {
+  currencyCode: CurrencyCode;
+  currencyLabel: string;
+  priceDisplayUnit: PriceDisplayUnit;
+  priceDisplaySuffix: string;
+  defaultNumeralMode: NumeralMode;
+  tax: StoreTaxSettings;
+}
+
+export interface StorePaymentMethodConfig {
+  id: string;
+  label: string;
+  description: string;
+  badgeText: string;
+  isActive: boolean;
+  minAmount: number | null;
+  maxAmount: number | null;
+}
+
+export interface StoreShippingMethodConfig {
+  id: string;
+  code: string;
+  label: string;
+  description: string;
+  deliverySlot: DeliverySlot;
+  baseCostToman: number;
+  freeAboveToman: number | null;
+  estimatedDays: string;
+  tehranOnly: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface StoreCheckoutSettings {
+  minOrderAmount: number;
+  freeShippingThreshold: number;
+  allowGuestCheckout: boolean;
+  paymentMethods: StorePaymentMethodConfig[];
+  shippingMethods: StoreShippingMethodConfig[];
+}
+
+export type SmsProviderType = 'kavenegar' | 'smsir' | 'webhook' | 'disabled';
+
+export interface StoreSmsNotificationSettings {
+  enabled: boolean;
+  provider: SmsProviderType;
+  senderNumber: string;
+  sendOnOrderPlaced: boolean;
+  sendOnPaymentResult: boolean;
+  sendOnStatusChanged: boolean;
+  sendOnBackInStock: boolean;
+  orderPlacedTemplate: string;
+  statusChangedTemplate: string;
+}
+
+export interface StoreEmailNotificationSettings {
+  enabled: boolean;
+  senderName: string;
+  fromEmail: string;
+  replyToEmail: string;
+  sendOnOrderPlaced: boolean;
+  sendOnPaymentResult: boolean;
+  sendOnStatusChanged: boolean;
+  sendOnWelcome: boolean;
+  footerSignature: string;
+}
+
+export interface StoreNotificationsSettings {
+  sms: StoreSmsNotificationSettings;
+  email: StoreEmailNotificationSettings;
+}
+
+export interface StoreHomepageSettings {
+  heroAutoplaySeconds: number;
+  showHeroSlider: boolean;
+  showCategoryStrip: boolean;
+  showFeaturedDeals: boolean;
+  showSpecialDiscountBanner: boolean;
+  showPopularProducts: boolean;
+  showBrandsSection: boolean;
+  showAnkerBanner: boolean;
+  showInstallmentsBanner: boolean;
+  showWhyUsSection: boolean;
+  showRecentlyViewed: boolean;
+  showBlogSection: boolean;
+  showTestimonials: boolean;
+  featuredDealsTitle: string;
+  featuredDealsSubtitle: string;
+  specialDiscountBannerBadge: string;
+  specialDiscountBannerTitle: string;
+  specialDiscountBannerBody: string;
+  popularProductsTitle: string;
+  brandsTitle: string;
+  blogTitle: string;
+}
+
+export interface StoreMenuLinkItem {
+  id: string;
+  label: string;
+  href: string;
+  categoryId?: string;
+  accent?: string;
+  isActive: boolean;
+  sortOrder: number;
+  openInNewTab?: boolean;
+}
+
+export interface StoreMenusSettings {
+  headerLinks: StoreMenuLinkItem[];
+}
+
+export interface StoreFooterLinkItem {
+  id: string;
+  label: string;
+  href: string;
+  isActive: boolean;
+}
+
+export interface StoreFooterSettings {
+  aboutTitle: string;
+  aboutText: string;
+  copyrightText: string;
+  rightTagline: string;
+  showTrustPillars: boolean;
+  showNewsletter: boolean;
+  newsletterTitle: string;
+  newsletterDescription: string;
+  quickLinks: StoreFooterLinkItem[];
+  customerServiceLinks: StoreFooterLinkItem[];
+}
+
+export interface StoreMaintenanceSettings {
+  enabled: boolean;
+  allowAdminBypass: boolean;
+  title: string;
+  message: string;
+  expectedReturnLabel: string;
+}
+
+export interface StoreMessagesSettings {
+  announcementActive: boolean;
+  announcementText: string;
+  announcementLink: string;
+  topSecurityBadgeText: string;
+  holidayBannerMessage: string;
+  cartNotice: string;
+  checkoutNotice: string;
+  emptyCartMessage: string;
+  orderSuccessMessage: string;
+  outOfStockMessage: string;
+}
+
+export interface StoreSettings {
+  identity: StoreIdentitySettings;
+  contact: StoreContactSettings;
+  schedule: StoreScheduleSettings;
+  currencyAndTax: StoreCurrencyAndTaxSettings;
+  checkout: StoreCheckoutSettings;
+  notifications: StoreNotificationsSettings;
+  homepage: StoreHomepageSettings;
+  menus: StoreMenusSettings;
+  footer: StoreFooterSettings;
+  maintenance: StoreMaintenanceSettings;
+  messages: StoreMessagesSettings;
+  supportPhone?: string;
+  freeShippingThreshold?: number;
+  announcementText?: string;
+  updatedAt?: string;
+}
+
+export interface StoreEmailProviderStatus {
+  resendConfigured: boolean;
+  fromAddress: string;
+  usingTestSender: boolean;
+}
+
+export interface StoreSmsProviderStatus {
+  smsConfigured: boolean;
+  provider: string;
+  sender: string | null;
+}
+
+export interface StoreProviderStatus {
+  email: StoreEmailProviderStatus;
+  sms: StoreSmsProviderStatus;
+}
+
+export type StoreBannerPlacement = 'top_bar' | 'home_middle' | 'home_bottom' | 'catalog_top';
+
+export interface StoreBannerItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  linkUrl: string;
+  ctaLabel: string;
+  placement: StoreBannerPlacement;
+  sortOrder: number;
+  isActive: boolean;
+  badgeText: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type StoreBannerInput = Omit<StoreBannerItem, 'id' | 'createdAt' | 'updatedAt'>;
+
 
