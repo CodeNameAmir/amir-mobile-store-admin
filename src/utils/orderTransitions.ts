@@ -44,6 +44,57 @@ export function getAllowedNextStatuses(currentStatus: OrderStatus | string | und
   return allowed.filter((st) => st !== 'cancelled');
 }
 
+export const ORDER_FULFILLMENT_STEPS: readonly OrderStatus[] = [
+  'paid',
+  'preparing',
+  'shipped',
+  'delivered',
+];
+
+export const ORDER_NEXT_STEP_MAP: Partial<Record<OrderStatus, OrderStatus>> = {
+  pending_payment: 'paid',
+  paid: 'preparing',
+  preparing: 'shipped',
+  shipped: 'delivered',
+};
+
+export function getRecommendedNextOrderStatus(
+  currentStatus: OrderStatus | string | undefined
+): OrderStatus | null {
+  if (!currentStatus) return 'preparing';
+  const normalized = String(currentStatus).trim().toLowerCase() as OrderStatus;
+  return ORDER_NEXT_STEP_MAP[normalized] ?? null;
+}
+
+export interface OrderTransitionMenuOption {
+  status: OrderStatus;
+  isCurrent: boolean;
+  isRecommendedNext: boolean;
+}
+
+export function getOrderTransitionMenuOptions(
+  currentStatus: OrderStatus | string | undefined
+): OrderTransitionMenuOption[] {
+  const allowed = getAllowedNextStatuses(currentStatus);
+  const currentNorm = currentStatus ? (String(currentStatus).trim().toLowerCase() as OrderStatus) : undefined;
+  const recommended = getRecommendedNextOrderStatus(currentNorm);
+
+  // Order options clearly: recommended next step first after current (or right at top for quick scanning), then remaining allowed steps
+  const sorted = [...allowed].sort((a, b) => {
+    if (a === recommended && b !== recommended) return -1;
+    if (b === recommended && a !== recommended) return 1;
+    if (a === currentNorm && b !== currentNorm) return -1;
+    if (b === currentNorm && a !== currentNorm) return 1;
+    return 0;
+  });
+
+  return sorted.map((status) => ({
+    status,
+    isCurrent: status === currentNorm,
+    isRecommendedNext: status === recommended,
+  }));
+}
+
 export function canCancelOrder(status: OrderStatus | string | undefined): boolean {
   if (!status) return false;
   return CANCELLABLE_ORDER_STATUSES.includes(status as OrderStatus);

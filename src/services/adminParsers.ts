@@ -818,8 +818,90 @@ function normalizeOrderStatusHistory(raw: unknown): OrderStatusHistoryItem[] | u
 export function normalizeOrder(raw: unknown): OrderRecord {
   const row = isRecord(raw) ? raw : {};
   const rawItems = Array.isArray(row.items) ? row.items : [];
-  const slotRaw = toStringSafe(row.deliverySlot ?? row.delivery_slot, 'express');
-  const deliverySlot: DeliverySlot = slotRaw === 'standard' ? 'standard' : 'express';
+  const shippingObj = isRecord(row.shipping)
+    ? row.shipping
+    : isRecord(row.shippingInfo ?? row.shipping_info)
+      ? ((row.shippingInfo ?? row.shipping_info) as Record<string, unknown>)
+      : null;
+  const paymentObj = isRecord(row.payment)
+    ? row.payment
+    : isRecord(row.paymentInfo ?? row.payment_info)
+      ? ((row.paymentInfo ?? row.payment_info) as Record<string, unknown>)
+      : null;
+
+  const slotRaw = toStringSafe(row.deliverySlot ?? row.delivery_slot, 'express').trim();
+  const normalizedSlotRaw = slotRaw.toLowerCase();
+  const deliverySlot: DeliverySlot =
+    normalizedSlotRaw === 'standard' || normalizedSlotRaw === 'tipax' || normalizedSlotRaw === 'pishtaz'
+      ? 'standard'
+      : 'express';
+
+  const shippingMethod =
+    toOptionalString(
+      row.shippingMethod ??
+        row.shipping_method ??
+        row.shippingMethodCode ??
+        row.shipping_method_code ??
+        row.shippingType ??
+        row.shipping_type ??
+        row.carrier ??
+        row.carrierCode ??
+        row.carrier_code ??
+        shippingObj?.code ??
+        shippingObj?.method ??
+        shippingObj?.methodCode ??
+        (normalizedSlotRaw !== 'express' && normalizedSlotRaw !== 'standard' ? slotRaw : undefined)
+    ) ?? null;
+
+  const shippingMethodLabel =
+    toOptionalString(
+      row.shippingMethodLabel ??
+        row.shipping_method_label ??
+        row.shippingMethodName ??
+        row.shipping_method_name ??
+        row.shippingMethodTitle ??
+        row.shipping_method_title ??
+        row.shippingName ??
+        row.shipping_name ??
+        row.carrierName ??
+        row.carrier_name ??
+        shippingObj?.label ??
+        shippingObj?.nameFa ??
+        shippingObj?.name_fa ??
+        shippingObj?.name
+    ) ?? null;
+
+  const paymentMethod =
+    toOptionalString(
+      row.paymentMethod ??
+        row.payment_method ??
+        row.paymentMethodCode ??
+        row.payment_method_code ??
+        row.paymentGateway ??
+        row.payment_gateway ??
+        row.gateway ??
+        row.paymentType ??
+        row.payment_type ??
+        paymentObj?.method ??
+        paymentObj?.code ??
+        paymentObj?.gateway
+    ) ?? null;
+
+  const paymentMethodLabel =
+    toOptionalString(
+      row.paymentMethodLabel ??
+        row.payment_method_label ??
+        row.paymentGatewayLabel ??
+        row.payment_gateway_label ??
+        row.paymentMethodTitle ??
+        row.payment_method_title ??
+        row.paymentTitle ??
+        row.payment_title ??
+        paymentObj?.label ??
+        paymentObj?.nameFa ??
+        paymentObj?.name_fa ??
+        paymentObj?.title
+    ) ?? null;
 
   return {
     id: row.id ? toStringSafe(row.id) : undefined,
@@ -836,6 +918,8 @@ export function normalizeOrder(raw: unknown): OrderRecord {
     shippingAddress: toStringSafe(row.shippingAddress ?? row.shipping_address, ''),
     postalCode: toStringSafe(row.postalCode ?? row.postal_code, ''),
     deliverySlot,
+    ...(shippingMethod ? { shippingMethod } : {}),
+    ...(shippingMethodLabel ? { shippingMethodLabel } : {}),
     couponCode:
       row.couponCode !== undefined
         ? row.couponCode
@@ -863,6 +947,8 @@ export function normalizeOrder(raw: unknown): OrderRecord {
     ),
     status: toStringSafe(row.status, 'preparing').trim().toLowerCase() as OrderStatus,
     paymentStatus: normalizeOrderPaymentStatus(row.paymentStatus ?? row.payment_status),
+    ...(paymentMethod ? { paymentMethod } : {}),
+    ...(paymentMethodLabel ? { paymentMethodLabel } : {}),
     trackingCode: toOptionalString(row.trackingCode ?? row.tracking_code ?? row.postalTrackingCode ?? row.postal_tracking_code),
     statusHistory: normalizeOrderStatusHistory(
       row.statusHistory ?? row.status_history ?? row.order_status_history
@@ -2644,10 +2730,14 @@ export function parsePaginatedResponse<T>(
 
   const total = Math.max(items.length, Math.floor(toFiniteNumber(paginationObj.total, items.length)));
   const page = Math.max(1, Math.floor(toFiniteNumber(paginationObj.page, 1)));
-  const pageSize = Math.max(
-    1,
-    Math.floor(toFiniteNumber(paginationObj.pageSize ?? paginationObj.page_size, defaultPageSize))
-  );
+  const explicitPageSize = toOptionalFiniteNumber(paginationObj.pageSize ?? paginationObj.page_size);
+  const inferredPageSize =
+    explicitPageSize !== null
+      ? explicitPageSize
+      : page === 1 && total > items.length && items.length > 0 && items.length < defaultPageSize
+        ? items.length
+        : defaultPageSize;
+  const pageSize = Math.max(1, Math.floor(inferredPageSize));
   const computedTotalPages = Math.max(1, Math.ceil(total / pageSize));
   const totalPages = Math.max(
     1,

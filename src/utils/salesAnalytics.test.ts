@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import type { OrderRecord, RevenueSeriesPoint } from '../types/admin';
 import {
   buildRevenueSeriesFromOrders,
+  computeNiceChartScale,
   computePeriodicSalesMetrics,
   getTehranJalaliParts,
   isRevenueEligibleOrder,
   mergeServerAndOrderPeriodicMetrics,
+  reconcileDashboardMetrics,
   resolveDashboardSeries,
   resolveOrderDate,
   resolveStatusBreakdown,
@@ -323,4 +325,63 @@ test('resolveDashboardSeries replaces zero-revenue server points and daily-shape
   assert.equal(fixedMonthly.length, 12);
   assert.equal(fixedMonthly[11].revenue, 18_000_000);
 });
+
+test('computeNiceChartScale produces clean rounded intervals covering the maximum value', () => {
+  const scale = computeNiceChartScale(612_400_000, 4);
+  assert.equal(scale.step, 200_000_000);
+  assert.equal(scale.max, 800_000_000);
+  assert.deepEqual(scale.ticks, [0, 200_000_000, 400_000_000, 600_000_000, 800_000_000]);
+
+  const zeroScale = computeNiceChartScale(0, 4);
+  assert.equal(zeroScale.ticks[0], 0);
+  assert.ok(zeroScale.max > 0);
+});
+
+test('reconcileDashboardMetrics corrects confirmedRevenue when backend summed cancelled or unpaid orders', () => {
+  const orders: OrderRecord[] = [
+    makeOrder({ orderCode: 'O-1', status: 'delivered', paymentStatus: 'paid', totalAmount: 200_000_000 }),
+    makeOrder({ orderCode: 'O-2', status: 'shipped', paymentStatus: 'paid', totalAmount: 100_000_000 }),
+    makeOrder({ orderCode: 'O-3', status: 'cancelled', paymentStatus: 'refunded', totalAmount: 500_000_000 }),
+    makeOrder({ orderCode: 'O-4', status: 'pending_payment', paymentStatus: 'unpaid', totalAmount: 400_000_000 }),
+  ];
+
+  const reconciled = reconcileDashboardMetrics(
+    {
+      totalProducts: 10,
+      inStockProducts: 10,
+      outOfStockProducts: 0,
+      lowStockCount: 0,
+      totalOrders: 4,
+      pendingOrdersCount: 0,
+      totalCustomers: 2,
+      // Naive server total summed all 4 orders including cancelled & unpaid
+      confirmedRevenue: 1_200_000_000,
+    },
+    orders,
+    { ordersLoadedCompletely: true }
+  );
+
+  assert.equal(reconciled.confirmedRevenue, 300_000_000);
+  assert.equal(reconciled.confirmedOrdersCount, 2);
+  assert.equal(reconciled.cancelledOrdersCount, 1);
+  assert.equal(reconciled.pendingPaymentCount, 1);
+  assert.equal(reconciled.averageOrderValue, 150_000_000);
+  assert.equal(reconciled.reconciledFromOrders, true);
+
+  // When server series included cancelled/unpaid revenue, ordersLoadedCompletely rebuilds clean chart series
+  const now = new Date('2026-12-01T10:00:00+03:30');
+  const dirtySeries: RevenueSeriesPoint[] = [
+    { label: '۱۰ آذر', revenue: 1_200_000_000, ordersCount: 4 },
+  ];
+  const cleanSeries = resolveDashboardSeries({
+    serverSeries: dirtySeries,
+    orders: orders.map((o) => ({ ...o, createdAtIso: now.toISOString(), createdAt: now.toISOString() })),
+    ordersLoadedCompletely: true,
+    granularity: 'daily',
+    now,
+  });
+  assert.equal(cleanSeries.reduce((s, p) => s + p.revenue, 0), 300_000_000);
+  assert.equal(cleanSeries.reduce((s, p) => s + p.ordersCount, 0), 2);
+});
+
 

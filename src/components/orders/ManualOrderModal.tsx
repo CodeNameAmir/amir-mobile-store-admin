@@ -100,6 +100,8 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   const [shippingAddress, setShippingAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [deliverySlot, setDeliverySlot] = useState<DeliverySlot>('express');
+  const [shippingMethod, setShippingMethod] = useState<string>('tehran_courier');
+  const [paymentMethod, setPaymentMethod] = useState<string>('online_demo');
   const [status, setStatus] = useState<OrderStatus>('paid');
   const [paymentStatus, setPaymentStatus] = useState<OrderPaymentStatus>('paid');
   const [shippingCost, setShippingCost] = useState<number>(0);
@@ -130,6 +132,8 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     setShippingAddress('');
     setPostalCode('');
     setDeliverySlot('express');
+    setShippingMethod('tehran_courier');
+    setPaymentMethod('online_demo');
     setStatus('paid');
     setPaymentStatus('paid');
     setShippingCost(0);
@@ -314,6 +318,8 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
       shippingAddress: shippingAddress.trim(),
       postalCode: toEnglishDigits(postalCode).trim() || '0000000000',
       deliverySlot,
+      shippingMethod,
+      paymentMethod,
       couponCode: toEnglishDigits(couponCode).trim().toUpperCase() || null,
       subtotal: totals.subtotal,
       productDiscount: totals.productDiscount,
@@ -751,17 +757,40 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
           </div>
 
           <div>
-            <label htmlFor="mo-slot" className="block text-xs font-medium text-[#111315] mb-1">
-              روش ارسال
+            <label htmlFor="mo-shipping-method" className="block text-xs font-medium text-[#111315] mb-1">
+              نوع و روش ارسال
             </label>
             <select
-              id="mo-slot"
-              value={deliverySlot}
-              onChange={(e) => setDeliverySlot(e.target.value as DeliverySlot)}
+              id="mo-shipping-method"
+              value={shippingMethod}
+              onChange={(e) => {
+                const next = e.target.value;
+                setShippingMethod(next);
+                setDeliverySlot(next === 'tipax' || next === 'pishtaz' ? 'standard' : 'express');
+              }}
               className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             >
-              <option value="express">ارسال اکسپرس</option>
-              <option value="standard">پست پیشتاز</option>
+              <option value="tehran_courier">پیک اکسپرس اختصاصی تهران</option>
+              <option value="tipax">ارسال سریع تیپاکس</option>
+              <option value="pishtaz">پست پیشتاز سراسر کشور</option>
+              <option value="in_person">تحویل حضوری از فروشگاه</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="mo-payment-method" className="block text-xs font-medium text-[#111315] mb-1">
+              روش پرداخت
+            </label>
+            <select
+              id="mo-payment-method"
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="online_demo">پرداخت آنلاین بانکی (شاپرک)</option>
+              <option value="snappay_demo">پرداخت اقساطی اسنپ‌پی</option>
+              <option value="cod_demo">پرداخت در محل (ویژه تهران)</option>
+              <option value="card_to_card">کارت به کارت / واریز بانکی</option>
             </select>
           </div>
 

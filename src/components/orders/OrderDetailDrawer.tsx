@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  Check,
   Download,
   Eye,
   EyeOff,
@@ -14,17 +16,21 @@ import type { OrderRecord, OrderStatus } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import {
   buildSingleOrderCsv,
-  DELIVERY_SLOT_LABELS,
   downloadCsvFile,
   formatPersianDateTime,
   formatToman,
   formatTomanWords,
   ORDER_STATUS_LABELS,
+  resolveOrderPaymentMethodLabel,
+  resolveOrderShippingSummary,
   toPersianDigits,
 } from '../../utils/formatters';
 import {
   canCancelOrder,
   getAllowedNextStatuses,
+  getOrderTransitionMenuOptions,
+  getRecommendedNextOrderStatus,
+  ORDER_FULFILLMENT_STEPS,
   validateOrderCancellation,
 } from '../../utils/orderTransitions';
 import {
@@ -92,10 +98,14 @@ export function OrderDetailDrawer({
 
   const safeItems = Array.isArray(order?.items) ? order.items : [];
   const allowedNextStatuses = getAllowedNextStatuses(order?.status);
+  const transitionMenuOptions = getOrderTransitionMenuOptions(order?.status);
+  const recommendedNextStatus = getRecommendedNextOrderStatus(order?.status);
   const hasKnownStatus = allowedNextStatuses.includes(status as OrderStatus);
   const isTerminalReadonly =
     order?.status === 'cancelled' || order?.status === 'expired';
   const showFull = canViewFullPii && revealPii;
+  const shippingSummary = order ? resolveOrderShippingSummary(order) : null;
+  const paymentMethodLabel = order ? resolveOrderPaymentMethodLabel(order) : '';
 
   useEffect(() => {
     if (!order) return;
@@ -227,7 +237,7 @@ export function OrderDetailDrawer({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-[#f6f6f7] border border-black/[0.08]">
-              <div className="flex flex-wrap items-center gap-5">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                 <div className="space-y-1">
                   <p className="text-[11px] text-[#52565e]">وضعیت پردازش سفارش</p>
                   <OrderStatusBadge status={order.status} />
@@ -235,6 +245,16 @@ export function OrderDetailDrawer({
                 <div className="space-y-1">
                   <p className="text-[11px] text-[#52565e]">وضعیت پرداخت</p>
                   <OrderPaymentBadge order={order} />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[11px] text-[#52565e]">روش پرداخت</p>
+                  <p className="text-xs font-semibold text-[#111315]">{paymentMethodLabel}</p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[11px] text-[#52565e]">نوع ارسال</p>
+                  <p className="text-xs font-semibold text-[#111315]">
+                    {shippingSummary?.label || '—'}
+                  </p>
                 </div>
               </div>
               {printMode !== 'packing_slip' && (
@@ -353,9 +373,9 @@ export function OrderDetailDrawer({
                   </span>
                 </p>
                 <p className="text-[#52565e]">
-                  روش ارسال:{' '}
+                  نوع ارسال:{' '}
                   <span className="font-medium text-[#111315]">
-                    {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot || '—'}
+                    {shippingSummary?.label || '—'}
                   </span>
                 </p>
                 <p className="text-[#52565e] tabular-nums-fa">
@@ -376,6 +396,10 @@ export function OrderDetailDrawer({
 
               <div className="p-4 rounded-xl border border-black/[0.08] space-y-2">
                 <h3 className="font-semibold text-[#111315]">اطلاعات پرداخت و تحویل</h3>
+                <p className="text-[#52565e]">
+                  روش پرداخت:{' '}
+                  <span className="font-medium text-[#111315]">{paymentMethodLabel}</span>
+                </p>
                 <div className="flex items-center gap-2 text-[#52565e]">
                   <span>وضعیت پرداخت:</span>
                   <OrderPaymentBadge order={order} />
@@ -624,13 +648,97 @@ export function OrderDetailDrawer({
                 </Link>
               </div>
 
+              {/* Interactive Step-by-Step Fulfillment Bar */}
+              {!isTerminalReadonly && (
+                <div className="p-3 rounded-lg bg-white border border-black/[0.08] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#52565e]">
+                      مراحل پردازش سفارش (انتخاب سریع با کلیک روی مرحله مجاز)
+                    </span>
+                    {recommendedNextStatus && status !== recommendedNextStatus && canUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => setStatus(recommendedNextStatus)}
+                        className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-md bg-[#0f49bd] text-white text-[11px] font-medium hover:bg-[#0c3c9c] transition-colors"
+                      >
+                        <span>انتخاب مرحله بعدی: {ORDER_STATUS_LABELS[recommendedNextStatus]}</span>
+                        <ArrowLeft className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {ORDER_FULFILLMENT_STEPS.map((stepStatus, idx) => {
+                      const currentStepIdx = ORDER_FULFILLMENT_STEPS.indexOf(order.status);
+                      const isCompleted = currentStepIdx > idx;
+                      const isCurrentServer = order.status === stepStatus;
+                      const isSelected = status === stepStatus;
+                      const isRecommended = recommendedNextStatus === stepStatus;
+                      const isAllowed = allowedNextStatuses.includes(stepStatus);
+
+                      return (
+                        <button
+                          key={stepStatus}
+                          type="button"
+                          disabled={!canUpdate || !isAllowed}
+                          onClick={() => setStatus(stepStatus)}
+                          className={`relative flex flex-col items-start gap-1 p-2.5 rounded-lg border text-right transition-colors ${
+                            isSelected
+                              ? 'border-[#0f49bd] bg-[#eef3fc] text-[#111315]'
+                              : isRecommended && isAllowed
+                                ? 'border-[#0f49bd]/45 bg-white text-[#111315] hover:border-[#0f49bd] hover:bg-[#f5f8ff]'
+                                : isCompleted
+                                  ? 'border-black/[0.08] bg-[#f7f8fa] text-[#52565e]'
+                                  : isAllowed
+                                    ? 'border-black/[0.12] bg-white text-[#111315] hover:bg-[#f7f8fa]'
+                                    : 'border-black/[0.06] bg-[#f6f6f7] text-[#9aa0ab] cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-between gap-1.5">
+                            <span
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums-fa ${
+                                isSelected
+                                  ? 'bg-[#0f49bd] text-white'
+                                  : isCompleted
+                                    ? 'bg-[#166534] text-white'
+                                    : isRecommended && isAllowed
+                                      ? 'bg-[#eef3fc] text-[#0f49bd] border border-[#0f49bd]/40'
+                                      : 'bg-[#f1f2f4] text-[#52565e]'
+                              }`}
+                            >
+                              {isCompleted ? (
+                                <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                              ) : (
+                                toPersianDigits(idx + 1)
+                              )}
+                            </span>
+                            {isRecommended && isAllowed ? (
+                              <span className="text-[10px] font-semibold text-[#0f49bd]">
+                                مرحله بعدی
+                              </span>
+                            ) : isCurrentServer ? (
+                              <span className="text-[10px] font-medium text-[#52565e]">
+                                فعلی
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="text-[11px] font-medium leading-4">
+                            {ORDER_STATUS_LABELS[stepStatus]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label
                     htmlFor="order-status-select"
                     className="block text-xs font-medium text-[#111315] mb-1.5"
                   >
-                    وضعیت پردازش مجاز
+                    منوی تغییر وضعیت سفارش
                   </label>
                   <select
                     id="order-status-select"
@@ -641,14 +749,23 @@ export function OrderDetailDrawer({
                   >
                     {!hasKnownStatus && status && (
                       <option value={status}>
-                        {ORDER_STATUS_LABELS[status as OrderStatus] || status}
+                        {ORDER_STATUS_LABELS[status as OrderStatus] || status} (فعلی)
                       </option>
                     )}
-                    {allowedNextStatuses.map((st) => (
-                      <option key={st} value={st}>
-                        {ORDER_STATUS_LABELS[st]}
-                      </option>
-                    ))}
+                    {transitionMenuOptions.map((opt) => {
+                      const baseLabel = ORDER_STATUS_LABELS[opt.status] || opt.status;
+                      const suffix = opt.isRecommendedNext
+                        ? ' — مرحله بعدی پیشنهادی'
+                        : opt.isCurrent
+                          ? ' — وضعیت فعلی'
+                          : '';
+                      return (
+                        <option key={opt.status} value={opt.status}>
+                          {baseLabel}
+                          {suffix}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -657,7 +774,7 @@ export function OrderDetailDrawer({
                     htmlFor="order-tracking-code"
                     className="block text-xs font-medium text-[#111315] mb-1.5"
                   >
-                    کد رهگیری مرسوله پستی / پیک
+                    کد رهگیری مرسوله ({shippingSummary?.shortLabel || 'پست / پیک'})
                   </label>
                   <input
                     id="order-tracking-code"

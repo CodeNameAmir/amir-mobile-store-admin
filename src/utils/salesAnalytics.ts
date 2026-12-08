@@ -45,6 +45,17 @@ export interface PeriodicSalesMetrics {
   currentYearLabel: string;
 }
 
+export interface ReconciledDashboardMetrics extends DashboardMetrics {
+  confirmedOrdersCount: number;
+  reconciledFromOrders: boolean;
+}
+
+export interface NiceChartScale {
+  max: number;
+  step: number;
+  ticks: number[];
+}
+
 const jalaliPartsFormatter = new Intl.DateTimeFormat('en-US-u-ca-persian', {
   timeZone: TEHRAN_TZ,
   year: 'numeric',
@@ -279,11 +290,43 @@ function getSafeOrderAmount(order: Pick<OrderRecord, 'totalAmount'>): number {
   return Number.isFinite(order.totalAmount) ? Math.max(0, Math.round(order.totalAmount)) : 0;
 }
 
+export function computeNiceChartScale(
+  maxDataValue: number,
+  tickCount = 4
+): NiceChartScale {
+  const safeIntervals = Math.max(2, Math.floor(tickCount));
+  const safeMax = Number.isFinite(maxDataValue) && maxDataValue > 0 ? maxDataValue : 0;
+  if (safeMax <= 0) {
+    const step = 10_000_000;
+    const ticks = Array.from({ length: safeIntervals + 1 }, (_, i) => i * step);
+    return { max: step * safeIntervals, step, ticks };
+  }
+
+  const rawStep = safeMax / safeIntervals;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const normalized = rawStep / magnitude;
+  const niceMultipliers = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  let chosen = 10;
+  for (const mult of niceMultipliers) {
+    if (mult >= normalized - 1e-9 && mult * magnitude * safeIntervals >= safeMax - 1e-6) {
+      chosen = mult;
+      break;
+    }
+  }
+  const step = Math.max(1, Math.round(chosen * magnitude));
+  const max = step * safeIntervals;
+  const ticks = Array.from({ length: safeIntervals + 1 }, (_, i) => i * step);
+  return { max, step, ticks };
+}
+
 export function computePeriodicSalesMetrics(
   orders: OrderRecord[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { dateFrom?: string; dateTo?: string }
 ): PeriodicSalesMetrics {
   const nowJalali = getTehranJalaliParts(now);
+  const dateFrom = options?.dateFrom?.trim() || '';
+  const dateTo = options?.dateTo?.trim() || '';
 
   let todayRevenue = 0;
   let todayOrders = 0;
@@ -296,11 +339,17 @@ export function computePeriodicSalesMetrics(
 
   for (const order of orders) {
     if (!isRevenueEligibleOrder(order)) continue;
+    const dt = resolveOrderDate(order);
+    if ((dateFrom || dateTo) && dt) {
+      const gKey = getTehranGregorianDateKey(dt);
+      if (dateFrom && gKey < dateFrom) continue;
+      if (dateTo && gKey > dateTo) continue;
+    }
+
     const amount = getSafeOrderAmount(order);
     confirmedRevenue += amount;
     confirmedOrders += 1;
 
-    const dt = resolveOrderDate(order);
     if (!dt) continue;
     const jp = getTehranJalaliParts(dt);
 
@@ -335,6 +384,101 @@ export function computePeriodicSalesMetrics(
     averageOrderValue,
     currentMonthLabel: formatJalaliMonthLabel(nowJalali.year, nowJalali.month, true),
     currentYearLabel: toPersianDigits(nowJalali.year),
+  };
+}
+
+export function reconcileDashboardMetrics(
+  serverMetrics: DashboardMetrics,
+  orders: OrderRecord[],
+  options?: { ordersLoadedCompletely?: boolean; dateFrom?: string; dateTo?: string }
+): ReconciledDashboardMetrics {
+  const dateFrom = options?.dateFrom?.trim() || '';
+  const dateTo = options?.dateTo?.trim() || '';
+  const hasDateFilter = Boolean(dateFrom || dateTo);
+
+  if (orders.length === 0) {
+    return {
+      ...serverMetrics,
+      confirmedOrdersCount: Math.max(0, serverMetrics.totalOrders - (serverMetrics.cancelledOrdersCount ?? 0)),
+      reconciledFromOrders: false,
+    };
+  }
+
+  let confirmedOrdersCount = 0;
+  let confirmedRevenue = 0;
+  let cancelledOrdersCount = 0;
+  let expiredOrdersCount = 0;
+  let pendingPaymentCount = 0;
+  let pendingOrdersCount = 0;
+  let filteredTotalOrders = 0;
+
+  for (const order of orders) {
+    const dt = resolveOrderDate(order);
+    if (hasDateFilter && dt) {
+      const gKey = getTehranGregorianDateKey(dt);
+      if (dateFrom && gKey < dateFrom) continue;
+      if (dateTo && gKey > dateTo) continue;
+    }
+    filteredTotalOrders += 1;
+    const st = String(order.status || '').trim().toLowerCase();
+    if (st === 'cancelled') cancelledOrdersCount += 1;
+    else if (st === 'expired') expiredOrdersCount += 1;
+    else if (st === 'pending_payment') pendingPaymentCount += 1;
+    else if (st === 'paid' || st === 'preparing') pendingOrdersCount += 1;
+
+    if (isRevenueEligibleOrder(order)) {
+      confirmedOrdersCount += 1;
+      confirmedRevenue += getSafeOrderAmount(order);
+    }
+  }
+
+  const allOrdersAvailable =
+    Boolean(options?.ordersLoadedCompletely) ||
+    serverMetrics.totalOrders === 0 ||
+    orders.length >= serverMetrics.totalOrders;
+
+  if (!allOrdersAvailable && !hasDateFilter) {
+    const estConfirmedCount = Math.max(
+      confirmedOrdersCount,
+      serverMetrics.totalOrders -
+        (serverMetrics.cancelledOrdersCount ?? 0) -
+        (serverMetrics.expiredOrdersCount ?? 0) -
+        (serverMetrics.pendingPaymentCount ?? 0)
+    );
+    return {
+      ...serverMetrics,
+      confirmedOrdersCount: estConfirmedCount,
+      reconciledFromOrders: false,
+    };
+  }
+
+  const nextTotalOrders = hasDateFilter
+    ? filteredTotalOrders
+    : Math.max(serverMetrics.totalOrders, orders.length);
+
+  return {
+    ...serverMetrics,
+    totalOrders: nextTotalOrders,
+    confirmedRevenue,
+    confirmedOrdersCount,
+    pendingOrdersCount: hasDateFilter
+      ? pendingOrdersCount
+      : Math.max(pendingOrdersCount, serverMetrics.pendingOrdersCount),
+    pendingPaymentCount:
+      hasDateFilter || serverMetrics.pendingPaymentCount === undefined
+        ? pendingPaymentCount
+        : serverMetrics.pendingPaymentCount,
+    cancelledOrdersCount:
+      hasDateFilter || serverMetrics.cancelledOrdersCount === undefined
+        ? cancelledOrdersCount
+        : serverMetrics.cancelledOrdersCount,
+    expiredOrdersCount:
+      hasDateFilter || serverMetrics.expiredOrdersCount === undefined
+        ? expiredOrdersCount
+        : serverMetrics.expiredOrdersCount,
+    averageOrderValue:
+      confirmedOrdersCount > 0 ? Math.round(confirmedRevenue / confirmedOrdersCount) : 0,
+    reconciledFromOrders: true,
   };
 }
 
@@ -638,6 +782,7 @@ export function resolveDashboardSeries(params: {
   serverSeries?: RevenueSeriesPoint[] | null;
   dailyBaselineSeries?: RevenueSeriesPoint[] | null;
   orders: OrderRecord[];
+  ordersLoadedCompletely?: boolean;
   granularity: DashboardGranularity;
   dateFrom?: string;
   dateTo?: string;
@@ -672,14 +817,22 @@ export function resolveDashboardSeries(params: {
         0
       );
 
-      if (serverRevenueSum === 0) {
+      if (serverRevenueSum === 0 || params.ordersLoadedCompletely) {
         const computed = buildRevenueSeriesFromOrders(params.orders, params.granularity, {
           dateFrom: params.dateFrom,
           dateTo: params.dateTo,
           now: params.now,
         });
-        if (computed.some((p) => p.revenue > 0 || p.ordersCount > 0)) {
+        if (serverRevenueSum === 0 && computed.some((p) => p.revenue > 0 || p.ordersCount > 0)) {
           return computed;
+        }
+        // If all orders were loaded from server and server series disagrees significantly
+        // (for instance backend summed cancelled/unpaid orders into chart buckets), prefer eligible orders series
+        if (params.ordersLoadedCompletely && computed.length > 0) {
+          const computedSum = computed.reduce((s, p) => s + p.revenue, 0);
+          if (Math.abs(serverRevenueSum - computedSum) > 1000) {
+            return computed;
+          }
         }
       }
     }

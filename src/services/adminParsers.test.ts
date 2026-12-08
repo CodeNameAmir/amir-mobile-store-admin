@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { ApiError } from './apiClient';
 import { adminApi } from './adminApi';
 import {
+  resolveOrderPaymentMethodLabel,
+  resolveOrderShippingSummary,
+} from '../utils/formatters';
+import {
   normalizeAuditLogEntry,
   normalizeBackInStockSubscription,
   normalizeBrand,
@@ -948,6 +952,42 @@ test('normalizeSupportTicket, parseTicketMutationResponse, and settings email to
   assert.equal(settingsCustom.settings.notifications.email.sendOnTicketCreated, false);
   assert.equal(settingsCustom.settings.notifications.email.sendOnTicketStatusChanged, false);
   assert.equal(settingsCustom.settings.notifications.email.sendOnTicketReply, false);
+});
+
+test('normalizeOrder parses shippingMethod and paymentMethod accurately for courier, tipax, pishtaz, and gateways', () => {
+  const tipaxOrder = normalizeOrder({
+    order_code: 'AMIR-TIPAX',
+    delivery_slot: 'standard',
+    shipping_method: 'tipax',
+    payment_method: 'snappay_demo',
+    payment_status: 'paid',
+  });
+  assert.equal(tipaxOrder.deliverySlot, 'standard');
+  assert.equal(tipaxOrder.shippingMethod, 'tipax');
+  assert.equal(tipaxOrder.paymentMethod, 'snappay_demo');
+  assert.equal(resolveOrderShippingSummary(tipaxOrder).shortLabel, 'تیپاکس');
+  assert.equal(resolveOrderShippingSummary(tipaxOrder).label, 'ارسال سریع تیپاکس');
+  assert.equal(resolveOrderPaymentMethodLabel(tipaxOrder), 'پرداخت اقساطی اسنپ‌پی');
+
+  const pishtazOrder = normalizeOrder({
+    order_code: 'AMIR-POST',
+    delivery_slot: 'standard',
+    shipping_method: 'pishtaz',
+    payment_method: 'cod_demo',
+    payment_status: 'unpaid',
+  });
+  assert.equal(resolveOrderShippingSummary(pishtazOrder).shortLabel, 'پست پیشتاز');
+  assert.equal(resolveOrderPaymentMethodLabel(pishtazOrder), 'پرداخت در محل (هنگام تحویل)');
+
+  const courierOrder = normalizeOrder({
+    order_code: 'AMIR-COURIER',
+    delivery_slot: 'express',
+    shipping_method: 'tehran_courier',
+    payment_method: 'online_demo',
+    shaparak_ref: 'SH-9012',
+  });
+  assert.equal(resolveOrderShippingSummary(courierOrder).shortLabel, 'پیک اختصاصی تهران');
+  assert.equal(resolveOrderPaymentMethodLabel(courierOrder), 'پرداخت آنلاین بانکی (شاپرک)');
 });
 
 

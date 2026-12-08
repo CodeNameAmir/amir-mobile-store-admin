@@ -2124,6 +2124,8 @@ export function createAdminPhaseRouter(deps: {
         shipping_address: String(b.shippingAddress || '').trim(),
         postal_code: String(b.postalCode || '0000000000').trim(),
         delivery_slot: b.deliverySlot === 'standard' ? 'standard' : 'express',
+        shipping_method: b.shippingMethod ? String(b.shippingMethod).trim() : b.deliverySlot === 'standard' ? 'pishtaz' : 'tehran_courier',
+        payment_method: b.paymentMethod ? String(b.paymentMethod).trim() : null,
         coupon_code: couponCode,
         subtotal: Math.max(0, Number(b.subtotal || 0)),
         product_discount: Math.max(0, Number(b.productDiscount || 0)),

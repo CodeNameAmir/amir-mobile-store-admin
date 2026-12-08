@@ -32,6 +32,7 @@ import {
 import {
   computePeriodicSalesMetrics,
   mergeServerAndOrderPeriodicMetrics,
+  reconcileDashboardMetrics,
   resolveDashboardSeries,
   resolveStatusBreakdown,
 } from '../utils/salesAnalytics';
@@ -52,37 +53,59 @@ export function DashboardPage() {
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [ordersTotalFromList, setOrdersTotalFromList] = useState<number | null>(null);
   const [dailyBaselineSeries, setDailyBaselineSeries] = useState<RevenueSeriesPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadOrdersForAnalytics = useCallback(async (forceRefresh = false) => {
-    const ordersCacheKey = 'dashboard:orders:analytics:p1';
-    const cachedOrders = !forceRefresh ? getCachedValue<OrderRecord[]>(ordersCacheKey) : null;
+    const ordersCacheKey = 'dashboard:orders:analytics:all';
+    const cachedOrders = !forceRefresh
+      ? getCachedValue<{ items: OrderRecord[]; total: number }>(ordersCacheKey)
+      : null;
     if (cachedOrders) {
-      setOrders(cachedOrders.data);
+      setOrders(cachedOrders.data.items);
+      setOrdersTotalFromList(cachedOrders.data.total);
       if (cachedOrders.isFresh) return;
     }
 
     try {
-      const collected = await fetchWithDedupe(ordersCacheKey, async () => {
+      const result = await fetchWithDedupe(ordersCacheKey, async () => {
         const firstPage = await adminApi.listOrders({ page: 1, pageSize: 100 });
-        const all = [...(firstPage.items || [])];
-        const maxExtraPages = Math.min(3, firstPage.totalPages || 1);
-        if (maxExtraPages > 1) {
+        const byKey = new Map<string, OrderRecord>();
+        const pushOrder = (o: OrderRecord) => {
+          const key = (o.orderCode || o.id || `${byKey.size}`).trim();
+          if (!byKey.has(key)) byKey.set(key, o);
+        };
+        for (const item of firstPage.items || []) pushOrder(item);
+
+        const targetTotal = Math.max(firstPage.total || 0, byKey.size);
+        const reportedPageSize = Math.max(1, firstPage.items?.length || firstPage.pageSize || 100);
+        const neededPages = Math.min(
+          20,
+          Math.max(firstPage.totalPages || 1, Math.ceil(targetTotal / reportedPageSize))
+        );
+
+        if (neededPages > 1 && byKey.size < targetTotal) {
           const extra = await Promise.all(
-            Array.from({ length: maxExtraPages - 1 }, (_, i) =>
+            Array.from({ length: neededPages - 1 }, (_, i) =>
               adminApi
                 .listOrders({ page: i + 2, pageSize: 100 })
                 .then((r) => r.items || [])
                 .catch(() => [] as OrderRecord[])
             )
           );
-          for (const pageItems of extra) all.push(...pageItems);
+          for (const pageItems of extra) {
+            for (const item of pageItems) pushOrder(item);
+          }
         }
-        return all;
+        return {
+          items: Array.from(byKey.values()),
+          total: Math.max(targetTotal, byKey.size),
+        };
       });
-      setOrders(collected);
+      setOrders(result.items);
+      setOrdersTotalFromList(result.total);
     } catch {
       // Keep existing orders or server-provided recentOrders
     }
@@ -143,11 +166,29 @@ export function DashboardPage() {
     return Array.isArray(data?.recentOrders) ? data.recentOrders : [];
   }, [orders, data?.recentOrders]);
 
+  const ordersLoadedCompletely = useMemo(() => {
+    if (orders.length === 0) return false;
+    const expectedTotal = Math.max(data?.metrics?.totalOrders ?? 0, ordersTotalFromList ?? 0);
+    return expectedTotal === 0 || orders.length >= expectedTotal;
+  }, [orders.length, data?.metrics?.totalOrders, ordersTotalFromList]);
+
+  const reconciledMetrics = useMemo(() => {
+    if (!data?.metrics) return null;
+    return reconcileDashboardMetrics(data.metrics, effectiveOrders, {
+      ordersLoadedCompletely,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+    });
+  }, [data?.metrics, effectiveOrders, ordersLoadedCompletely, dateFrom, dateTo]);
+
   const periodicMetrics = useMemo(() => {
-    const orderComputed = computePeriodicSalesMetrics(effectiveOrders);
-    if (!data?.metrics) return orderComputed;
-    return mergeServerAndOrderPeriodicMetrics(data.metrics, orderComputed);
-  }, [data?.metrics, effectiveOrders]);
+    const orderComputed = computePeriodicSalesMetrics(effectiveOrders, new Date(), {
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+    });
+    if (!reconciledMetrics) return orderComputed;
+    return mergeServerAndOrderPeriodicMetrics(reconciledMetrics, orderComputed);
+  }, [reconciledMetrics, effectiveOrders, dateFrom, dateTo]);
 
   const resolvedRevenueSeries = useMemo(
     () =>
@@ -155,11 +196,12 @@ export function DashboardPage() {
         serverSeries: data?.revenueSeries,
         dailyBaselineSeries,
         orders: effectiveOrders,
+        ordersLoadedCompletely,
         granularity,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
       }),
-    [data?.revenueSeries, dailyBaselineSeries, effectiveOrders, granularity, dateFrom, dateTo]
+    [data?.revenueSeries, dailyBaselineSeries, effectiveOrders, ordersLoadedCompletely, granularity, dateFrom, dateTo]
   );
 
   const statusRevenueMap = useMemo(() => {
@@ -221,7 +263,11 @@ export function DashboardPage() {
     );
   }
 
-  const metrics = data.metrics;
+  const metrics = reconciledMetrics ?? {
+    ...data.metrics,
+    confirmedOrdersCount: Math.max(0, data.metrics.totalOrders - (data.metrics.cancelledOrdersCount ?? 0)),
+    reconciledFromOrders: false,
+  };
   const safeStatusBreakdown = resolveStatusBreakdown(data.statusBreakdown, effectiveOrders);
   const safeLowStockProducts = Array.isArray(data.lowStockProducts) ? data.lowStockProducts : [];
   const safeRecentOrders = Array.isArray(data.recentOrders) ? data.recentOrders : [];
@@ -261,23 +307,6 @@ export function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#f1f2f4] border border-black/[0.06]">
-            {(['daily', 'weekly', 'monthly', 'annual'] as DashboardGranularity[]).map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => setGranularity(g)}
-                className={`px-2.5 h-7 rounded-md text-xs transition-colors duration-150 ${
-                  granularity === g
-                    ? 'bg-white text-[#111315] shadow-[0_1px_2px_rgba(17,19,21,0.06)] font-semibold'
-                    : 'text-[#52565e] hover:text-[#111315] font-medium'
-                }`}
-              >
-                {GRANULARITY_LABELS[g]}
-              </button>
-            ))}
-          </div>
-
           <input
             type="date"
             aria-label="شروع بازه"
@@ -292,6 +321,18 @@ export function DashboardPage() {
             onChange={(e) => setDateTo(e.target.value)}
             className="h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-[11px] text-[#111315] focus:outline-none focus:border-[#0f49bd]"
           />
+          {(dateFrom || dateTo) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setDateFrom('');
+                setDateTo('');
+              }}
+            >
+              پاک کردن بازه
+            </Button>
+          )}
 
           <Button
             variant="outline"
@@ -337,7 +378,8 @@ export function DashboardPage() {
               {formatTomanWords(metrics.confirmedRevenue)}
             </p>
             <p className="mt-1 text-xs text-[#52565e] tabular-nums-fa">
-              سفارش‌های پرداخت‌شده و غیرلغو در {formatPersianNumber(metrics.totalOrders)} سفارش کل
+              {formatPersianNumber(metrics.confirmedOrdersCount)} سفارش تاییدشده از{' '}
+              {formatPersianNumber(metrics.totalOrders)} سفارش کل
               {metrics.pendingPaymentCount !== undefined && metrics.pendingPaymentCount > 0
                 ? ` · ${formatPersianNumber(metrics.pendingPaymentCount)} در انتظار پرداخت`
                 : ''}

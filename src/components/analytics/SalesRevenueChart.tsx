@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DashboardGranularity, RevenueSeriesPoint } from '../../types/admin';
 import { formatPersianNumber, formatToman, toPersianDigits } from '../../utils/formatters';
+import { computeNiceChartScale } from '../../utils/salesAnalytics';
 import { EmptyState } from '../ui/StateViews';
 
 export const GRANULARITY_LABELS: Record<DashboardGranularity, string> = {
@@ -14,11 +15,13 @@ function formatCompactTomanTick(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '۰';
   if (value >= 1_000_000_000) {
     const num = Math.round((value / 1_000_000_000) * 10) / 10;
-    return `${toPersianDigits(num)} م‌ت`;
+    const text = Number.isInteger(num) ? String(num) : String(num).replace('.', '٫');
+    return `${toPersianDigits(text)} م‌ت`;
   }
   if (value >= 1_000_000) {
     const num = Math.round((value / 1_000_000) * 10) / 10;
-    return `${toPersianDigits(num)} م`;
+    const text = Number.isInteger(num) ? String(num) : String(num).replace('.', '٫');
+    return `${toPersianDigits(text)} م`;
   }
   if (value >= 1_000) {
     return `${toPersianDigits(Math.round(value / 1_000))} ه`;
@@ -54,29 +57,42 @@ export function SalesRevenueChart({
   );
 
   const width = 720;
-  const height = 248;
-  const padRight = 18;
-  const padLeft = 58;
+  const height = 244;
+  const padRight = 24;
+  const padLeft = 66;
   const padTop = 20;
   const padBottom = 40;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
+  const baselineY = padTop + plotH;
 
-  const maxRev = Math.max(
+  const rawMaxRev = Math.max(
     ...safeData.map((d) => (Number.isFinite(d.revenue) ? Math.max(0, d.revenue) : 0)),
-    1
+    0
   );
+  const scale = computeNiceChartScale(rawMaxRev, 4);
+  const maxRev = scale.max;
 
   const isBarMode = granularity === 'monthly' || granularity === 'annual';
+
+  let defaultActiveIdx = safeData.length - 1;
+  for (let i = safeData.length - 1; i >= 0; i -= 1) {
+    const pt = safeData[i];
+    if ((pt?.revenue ?? 0) > 0 || (pt?.ordersCount ?? 0) > 0) {
+      defaultActiveIdx = i;
+      break;
+    }
+  }
+
   const safeActiveIdx =
     safeData.length === 0
       ? -1
       : hoveredIdx !== null && hoveredIdx < safeData.length
         ? hoveredIdx
-        : safeData.length - 1;
+        : defaultActiveIdx;
   const activeRaw = safeActiveIdx >= 0 ? safeData[safeActiveIdx] : null;
 
-  // Decide x-axis label thinning when there are many points
+  // Decide x-axis label thinning cleanly without overlap
   const labelStep = safeData.length > 10 ? 2 : 1;
 
   return (
@@ -130,7 +146,7 @@ export function SalesRevenueChart({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <div className="flex items-center gap-2 text-[#52565e]">
                 <span className="h-2 w-2 rounded-full bg-[#0f49bd]" aria-hidden="true" />
-                <span>بازه انتخابی ({GRANULARITY_LABELS[granularity]}):</span>
+                <span>نقطه انتخابی ({GRANULARITY_LABELS[granularity]}):</span>
                 <span className="font-semibold text-[#111315]">
                   {activeRaw?.label || '—'}
                 </span>
@@ -157,27 +173,28 @@ export function SalesRevenueChart({
             </div>
           </div>
 
-          <div className="w-full overflow-x-auto">
+          <div className="w-full overflow-x-auto pb-1">
             <svg
               viewBox={`0 0 ${width} ${height}`}
-              className="w-full min-w-[480px] h-60"
+              className="w-full min-w-[460px] aspect-[720/244] block"
+              preserveAspectRatio="xMidYMid meet"
               role="img"
               aria-label={`نمودار فروش ${GRANULARITY_LABELS[granularity]}`}
             >
               {/* Horizontal Grid + Y Axis Labels (left side) */}
-              {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+              {scale.ticks.map((tickVal) => {
+                const ratio = maxRev > 0 ? tickVal / maxRev : 0;
                 const y = padTop + plotH * (1 - ratio);
-                const tickVal = maxRev * ratio;
                 return (
-                  <g key={ratio}>
+                  <g key={tickVal}>
                     <line
                       x1={padLeft}
                       y1={y}
                       x2={width - padRight}
                       y2={y}
                       stroke="#111315"
-                      strokeOpacity={ratio === 0 ? '0.12' : '0.07'}
-                      strokeDasharray={ratio === 0 ? undefined : '3 4'}
+                      strokeOpacity={tickVal === 0 ? '0.14' : '0.07'}
+                      strokeDasharray={tickVal === 0 ? undefined : '3 4'}
                     />
                     <text
                       x={padLeft - 8}
@@ -196,11 +213,10 @@ export function SalesRevenueChart({
                 (() => {
                   const slotW = plotW / Math.max(1, safeData.length);
                   const barW = Math.min(44, Math.max(14, slotW * 0.54));
-                  const baselineY = padTop + plotH;
 
                   return safeData.map((pt, idx) => {
                     const rev = Number.isFinite(pt.revenue) ? Math.max(0, pt.revenue) : 0;
-                    const rawH = (rev / maxRev) * plotH;
+                    const rawH = maxRev > 0 ? (rev / maxRev) * plotH : 0;
                     const barH = rev > 0 ? Math.max(4, rawH) : 2;
                     const cx = padLeft + idx * slotW + slotW / 2;
                     const x = cx - barW / 2;
@@ -225,6 +241,7 @@ export function SalesRevenueChart({
                           aria-label={`${pt.label}: ${formatToman(rev)}`}
                           onMouseEnter={() => setHoveredIdx(idx)}
                           onFocus={() => setHoveredIdx(idx)}
+                          onClick={() => setHoveredIdx(idx)}
                         />
                         <rect
                           x={x}
@@ -232,20 +249,24 @@ export function SalesRevenueChart({
                           width={barW}
                           height={barH}
                           rx={4}
-                          fill={
-                            rev === 0
-                              ? '#e5e7eb'
-                              : isSelected
-                                ? '#0f49bd'
-                                : '#0f49bd'
-                          }
-                          fillOpacity={rev === 0 ? 0.9 : isSelected ? 1 : 0.38}
+                          fill={rev === 0 ? '#e5e7eb' : '#0f49bd'}
+                          fillOpacity={rev === 0 ? 0.9 : isSelected ? 1 : 0.42}
                           className="pointer-events-none transition-opacity duration-150"
                         />
+                        {isSelected && rev > 0 && (
+                          <text
+                            x={cx}
+                            y={Math.max(12, y - 6)}
+                            textAnchor="middle"
+                            className="text-[10px] font-semibold fill-[#0f49bd] tabular-nums-fa pointer-events-none"
+                          >
+                            {formatCompactTomanTick(rev)}
+                          </text>
+                        )}
                         {showLabel && (
                           <text
                             x={cx}
-                            y={height - 12}
+                            y={baselineY + 22}
                             textAnchor="middle"
                             className={`text-[10px] ${
                               isSelected ? 'fill-[#111315] font-semibold' : 'fill-[#7c818c]'
@@ -267,7 +288,7 @@ export function SalesRevenueChart({
                       safeData.length === 1
                         ? padLeft + plotW / 2
                         : padLeft + (idx / (safeData.length - 1)) * plotW;
-                    const y = padTop + plotH - (rev / maxRev) * plotH;
+                    const y = baselineY - (maxRev > 0 ? (rev / maxRev) * plotH : 0);
                     return {
                       x,
                       y,
@@ -282,7 +303,7 @@ export function SalesRevenueChart({
                     .join(' ');
                   const areaPath =
                     points.length > 0
-                      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
+                      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baselineY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baselineY.toFixed(1)} Z`
                       : '';
                   const activePoint = safeActiveIdx >= 0 ? points[safeActiveIdx] : null;
 
@@ -293,7 +314,7 @@ export function SalesRevenueChart({
                           x1={activePoint.x}
                           y1={padTop}
                           x2={activePoint.x}
-                          y2={padTop + plotH}
+                          y2={baselineY}
                           stroke="#0f49bd"
                           strokeOpacity="0.24"
                           strokeWidth="1"
@@ -329,6 +350,7 @@ export function SalesRevenueChart({
                               aria-label={`${pt.label}: ${formatToman(pt.revenue)}`}
                               onMouseEnter={() => setHoveredIdx(idx)}
                               onFocus={() => setHoveredIdx(idx)}
+                              onClick={() => setHoveredIdx(idx)}
                             />
                             <circle
                               cx={pt.x}
@@ -339,10 +361,20 @@ export function SalesRevenueChart({
                               strokeWidth={isSelected ? 2 : 1.75}
                               className="pointer-events-none transition-colors duration-150"
                             />
+                            {isSelected && pt.revenue > 0 && (
+                              <text
+                                x={pt.x}
+                                y={Math.max(12, pt.y - 10)}
+                                textAnchor="middle"
+                                className="text-[10px] font-semibold fill-[#0f49bd] tabular-nums-fa pointer-events-none"
+                              >
+                                {formatCompactTomanTick(pt.revenue)}
+                              </text>
+                            )}
                             {showLabel && (
                               <text
                                 x={pt.x}
-                                y={height - 12}
+                                y={baselineY + 22}
                                 textAnchor="middle"
                                 className={`text-[10px] ${
                                   isSelected ? 'fill-[#111315] font-semibold' : 'fill-[#7c818c]'

@@ -27,6 +27,7 @@ import { summarizeOrderStatuses } from '../utils/crmAndSla';
 import {
   computePeriodicSalesMetrics,
   mergeServerAndOrderPeriodicMetrics,
+  reconcileDashboardMetrics,
   resolveDashboardSeries,
 } from '../utils/salesAnalytics';
 import { Card } from '../components/ui/Card';
@@ -46,6 +47,7 @@ export function ReportsPage() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [dailyBaselineSeries, setDailyBaselineSeries] = useState<RevenueSeriesPoint[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [ordersTotalFromList, setOrdersTotalFromList] = useState<number | null>(null);
   const [warehouseStock, setWarehouseStock] = useState<WarehouseStockItem[] | null>(null);
   const [payments, setPayments] = useState<PaymentTransaction[] | null>(null);
   const [returns, setReturns] = useState<OrderReturnRecord[] | null>(null);
@@ -66,7 +68,7 @@ export function ReportsPage() {
         }),
         adminApi
           .listOrders({ page: 1, pageSize: 100 })
-          .catch(() => ({ items: [] as OrderRecord[], totalPages: 1 })),
+          .catch(() => ({ items: [] as OrderRecord[], totalPages: 1, total: 0, pageSize: 100 })),
         adminApi
           .listWarehouseStock()
           .then((r) => r.stock)
@@ -81,25 +83,41 @@ export function ReportsPage() {
           .catch(() => null),
       ]);
 
-      const allOrders = [...(ordersPage1.items || [])];
-      const maxExtra = Math.min(3, ordersPage1.totalPages || 1);
-      if (maxExtra > 1) {
+      const byKey = new Map<string, OrderRecord>();
+      const pushOrder = (o: OrderRecord) => {
+        const key = (o.orderCode || o.id || `${byKey.size}`).trim();
+        if (!byKey.has(key)) byKey.set(key, o);
+      };
+      for (const item of ordersPage1.items || []) pushOrder(item);
+
+      const targetTotal = Math.max(ordersPage1.total || 0, byKey.size);
+      const reportedSize = Math.max(1, ordersPage1.items?.length || ordersPage1.pageSize || 100);
+      const neededPages = Math.min(
+        20,
+        Math.max(ordersPage1.totalPages || 1, Math.ceil(targetTotal / reportedSize))
+      );
+
+      if (neededPages > 1 && byKey.size < targetTotal) {
         const extraPages = await Promise.all(
-          Array.from({ length: maxExtra - 1 }, (_, i) =>
+          Array.from({ length: neededPages - 1 }, (_, i) =>
             adminApi
               .listOrders({ page: i + 2, pageSize: 100 })
               .then((r) => r.items || [])
               .catch(() => [] as OrderRecord[])
           )
         );
-        for (const pageItems of extraPages) allOrders.push(...pageItems);
+        for (const pageItems of extraPages) {
+          for (const item of pageItems) pushOrder(item);
+        }
       }
 
+      const collectedOrders = Array.from(byKey.values());
       setDashboard(dashRes);
       if (granularity === 'daily' && Array.isArray(dashRes.revenueSeries)) {
         setDailyBaselineSeries(dashRes.revenueSeries);
       }
-      setOrders(allOrders);
+      setOrders(collectedOrders);
+      setOrdersTotalFromList(Math.max(targetTotal, collectedOrders.length));
       setWarehouseStock(stockRes);
       setPayments(paymentsRes);
       setReturns(returnsRes);
@@ -119,11 +137,29 @@ export function ReportsPage() {
     return Array.isArray(dashboard?.recentOrders) ? dashboard.recentOrders : [];
   }, [orders, dashboard?.recentOrders]);
 
+  const ordersLoadedCompletely = useMemo(() => {
+    if (orders.length === 0) return false;
+    const expectedTotal = Math.max(dashboard?.metrics?.totalOrders ?? 0, ordersTotalFromList ?? 0);
+    return expectedTotal === 0 || orders.length >= expectedTotal;
+  }, [orders.length, dashboard?.metrics?.totalOrders, ordersTotalFromList]);
+
+  const reconciledMetrics = useMemo(() => {
+    if (!dashboard?.metrics) return null;
+    return reconcileDashboardMetrics(dashboard.metrics, effectiveOrders, {
+      ordersLoadedCompletely,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+    });
+  }, [dashboard?.metrics, effectiveOrders, ordersLoadedCompletely, dateFrom, dateTo]);
+
   const periodicMetrics = useMemo(() => {
-    const orderComputed = computePeriodicSalesMetrics(effectiveOrders);
-    if (!dashboard?.metrics) return orderComputed;
-    return mergeServerAndOrderPeriodicMetrics(dashboard.metrics, orderComputed);
-  }, [dashboard?.metrics, effectiveOrders]);
+    const orderComputed = computePeriodicSalesMetrics(effectiveOrders, new Date(), {
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+    });
+    if (!reconciledMetrics) return orderComputed;
+    return mergeServerAndOrderPeriodicMetrics(reconciledMetrics, orderComputed);
+  }, [reconciledMetrics, effectiveOrders, dateFrom, dateTo]);
 
   const resolvedSeries = useMemo(
     () =>
@@ -131,11 +167,12 @@ export function ReportsPage() {
         serverSeries: dashboard?.revenueSeries,
         dailyBaselineSeries,
         orders: effectiveOrders,
+        ordersLoadedCompletely,
         granularity,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
       }),
-    [dashboard?.revenueSeries, dailyBaselineSeries, effectiveOrders, granularity, dateFrom, dateTo]
+    [dashboard?.revenueSeries, dailyBaselineSeries, effectiveOrders, ordersLoadedCompletely, granularity, dateFrom, dateTo]
   );
 
   const statusSummary = useMemo(() => {
@@ -161,8 +198,8 @@ export function ReportsPage() {
     const rows: Array<Array<string | number>> = [
       ['شاخص کل', 'فروش امروز', periodicMetrics.todayOrders, periodicMetrics.todayRevenue],
       ['شاخص کل', `فروش این ماه (${periodicMetrics.currentMonthLabel})`, periodicMetrics.monthlyOrders, periodicMetrics.monthlyRevenue],
-      ['شاخص کل', 'درآمد کل تاییدشده', dashboard.metrics.totalOrders, dashboard.metrics.confirmedRevenue],
-      ['شاخص کل', 'میانگین ارزش سفارش (AOV)', dashboard.metrics.totalOrders, periodicMetrics.averageOrderValue],
+      ['شاخص کل', 'درآمد کل تاییدشده', reconciledMetrics?.confirmedOrdersCount ?? dashboard.metrics.totalOrders, reconciledMetrics?.confirmedRevenue ?? dashboard.metrics.confirmedRevenue],
+      ['شاخص کل', 'میانگین ارزش سفارش (AOV)', reconciledMetrics?.confirmedOrdersCount ?? dashboard.metrics.totalOrders, periodicMetrics.averageOrderValue],
       ...resolvedSeries.map((pt) => ['روند فروش', pt.label, pt.ordersCount, pt.revenue]),
       ...statusSummary.map((st) => ['وضعیت سفارش', st.label, st.count, st.revenue]),
       ...(dashboard.topSellingProducts ?? []).map((p) => ['محصولات پرفروش', p.nameFa, p.soldCount, p.revenue]),
@@ -299,10 +336,11 @@ export function ReportsPage() {
             <Card padding="md">
               <p className="text-xs text-[#52565e]">درآمد کل تاییدشده</p>
               <p className="mt-2 text-lg font-semibold text-[#111315] tabular-nums-fa">
-                {formatToman(dashboard.metrics.confirmedRevenue)}
+                {formatToman(reconciledMetrics?.confirmedRevenue ?? dashboard.metrics.confirmedRevenue)}
               </p>
               <p className="mt-1 text-[11px] text-[#7c818c] tabular-nums-fa">
-                از مجموع {formatPersianNumber(dashboard.metrics.totalOrders)} سفارش
+                {formatPersianNumber(reconciledMetrics?.confirmedOrdersCount ?? dashboard.metrics.totalOrders)} سفارش تاییدشده از{' '}
+                {formatPersianNumber(reconciledMetrics?.totalOrders ?? dashboard.metrics.totalOrders)} سفارش کل
               </p>
             </Card>
 
@@ -312,7 +350,7 @@ export function ReportsPage() {
                 {formatToman(periodicMetrics.averageOrderValue)}
               </p>
               <p className="mt-1 text-[11px] text-[#7c818c] tabular-nums-fa">
-                سفارش‌های منتظر پردازش: {toPersianDigits(dashboard.metrics.pendingOrdersCount)}
+                سفارش‌های منتظر پردازش: {toPersianDigits(reconciledMetrics?.pendingOrdersCount ?? dashboard.metrics.pendingOrdersCount)}
               </p>
             </Card>
 

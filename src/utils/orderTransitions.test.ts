@@ -4,6 +4,8 @@ import {
   canCancelOrder,
   canTransitionOrderStatus,
   getAllowedNextStatuses,
+  getOrderTransitionMenuOptions,
+  getRecommendedNextOrderStatus,
   validateOrderCancellation,
 } from './orderTransitions';
 
@@ -17,6 +19,22 @@ test('order state transition matrix enforces legal transitions', () => {
 
   assert.deepEqual(getAllowedNextStatuses('paid'), ['paid', 'preparing', 'shipped']);
   assert.deepEqual(getAllowedNextStatuses('cancelled'), ['cancelled']);
+});
+
+test('recommended next step and transition menu options prioritize sequential fulfillment stage', () => {
+  assert.equal(getRecommendedNextOrderStatus('pending_payment'), 'paid');
+  assert.equal(getRecommendedNextOrderStatus('paid'), 'preparing');
+  assert.equal(getRecommendedNextOrderStatus('preparing'), 'shipped');
+  assert.equal(getRecommendedNextOrderStatus('shipped'), 'delivered');
+  assert.equal(getRecommendedNextOrderStatus('delivered'), null);
+
+  const options = getOrderTransitionMenuOptions('preparing');
+  assert.equal(options[0].status, 'shipped');
+  assert.equal(options[0].isRecommendedNext, true);
+  assert.equal(options[0].isCurrent, false);
+  const current = options.find((o) => o.status === 'preparing');
+  assert.ok(current?.isCurrent);
+  assert.equal(current?.isRecommendedNext, false);
 });
 
 test('order cancellation validation checks cancellable state and mandatory reason', () => {

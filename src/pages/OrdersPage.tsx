@@ -10,11 +10,12 @@ import { useToast } from '../context/ToastContext';
 import { useRouter } from '../router';
 import {
   buildCsv,
-  DELIVERY_SLOT_LABELS,
   downloadCsvFile,
   formatToman,
   ORDER_STATUS_LABELS,
+  resolveOrderPaymentMethodLabel,
   resolveOrderPaymentSummary,
+  resolveOrderShippingSummary,
   toPersianDigits,
 } from '../utils/formatters';
 import { maskPhone } from '../utils/masking';
@@ -296,13 +297,14 @@ export function OrdersPage() {
   const handleExportCsv = () => {
     if (safeItems.length === 0) return;
     const csv = buildCsv(
-      ['کد سفارش', 'مشتری', 'تلفن', 'شهر', 'روش ارسال', 'کد شاپرک', 'کد رهگیری پستی', 'مبلغ کل', 'وضعیت پردازش', 'وضعیت پرداخت', 'تاریخ'],
+      ['کد سفارش', 'مشتری', 'تلفن', 'شهر', 'نوع ارسال', 'روش پرداخت', 'کد شاپرک', 'کد رهگیری پستی', 'مبلغ کل', 'وضعیت پردازش', 'وضعیت پرداخت', 'تاریخ'],
       safeItems.map((o) => [
         o.orderCode,
         o.customerName,
         showFullPii ? o.customerPhone : maskPhone(o.customerPhone),
         o.city,
-        DELIVERY_SLOT_LABELS[o.deliverySlot] || '—',
+        resolveOrderShippingSummary(o).label,
+        resolveOrderPaymentMethodLabel(o),
         o.shaparakRef,
         o.trackingCode || '—',
         o.totalAmount,
@@ -487,13 +489,16 @@ export function OrdersPage() {
                               {formatToman(order.totalAmount)}
                             </p>
                             <p className="text-[11px] text-[#52565e]">
-                              {DELIVERY_SLOT_LABELS[order.deliverySlot] || '—'}
+                              ارسال: {resolveOrderShippingSummary(order).shortLabel}
                             </p>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
                             <div className="flex flex-col items-start gap-1">
                               <OrderStatusBadge status={order.status} />
                               <OrderPaymentBadge order={order} />
+                              <span className="text-[11px] text-[#52565e]">
+                                {resolveOrderPaymentMethodLabel(order)}
+                              </span>
                             </div>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap text-[#52565e]">

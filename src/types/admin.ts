@@ -597,6 +597,8 @@ export interface OrderRecord {
   shippingAddress: string;
   postalCode: string;
   deliverySlot: DeliverySlot;
+  shippingMethod?: string | null;
+  shippingMethodLabel?: string | null;
   couponCode: string | null;
   subtotal: number;
   productDiscount: number;
@@ -606,6 +608,8 @@ export interface OrderRecord {
   totalAmount: number;
   status: OrderStatus;
   paymentStatus?: OrderPaymentStatus;
+  paymentMethod?: string | null;
+  paymentMethodLabel?: string | null;
   trackingCode?: string | null;
   statusHistory?: OrderStatusHistoryItem[];
   cancellationReason?: string | null;
@@ -649,6 +653,8 @@ export interface ManualOrderInput {
   shippingAddress: string;
   postalCode?: string;
   deliverySlot: DeliverySlot;
+  shippingMethod?: string;
+  paymentMethod?: string;
   couponCode?: string | null;
   subtotal: number;
   productDiscount?: number;

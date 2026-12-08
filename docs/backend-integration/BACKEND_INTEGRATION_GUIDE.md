@@ -143,14 +143,27 @@ export function createAdminRouter(deps: {
         .filter((p) => Number(p.stock_count) <= lowStockThreshold)
         .sort((a, b) => Number(a.stock_count) - Number(b.stock_count));
 
-      const confirmedRevenue = orders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+      const isConfirmedOrder = (o: Record<string, unknown>) => {
+        const st = String(o.status || '').trim().toLowerCase();
+        const ps = String(o.payment_status || '').trim().toLowerCase();
+        if (st === 'cancelled' || st === 'expired' || st === 'returned') return false;
+        if (ps === 'failed' || ps === 'refunded') return false;
+        if (st === 'pending_payment' && ps !== 'paid') return false;
+        return true;
+      };
+
+      const confirmedRevenue = orders
+        .filter(isConfirmedOrder)
+        .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
       const pendingOrdersCount = orders.filter(
         (o) => o.status === 'paid' || o.status === 'preparing'
       ).length;
+      const cancelledOrdersCount = orders.filter((o) => o.status === 'cancelled').length;
+      const pendingPaymentCount = orders.filter((o) => o.status === 'pending_payment').length;
 
-      // Group last 7 order dates for chart
+      // Group last 14 confirmed order dates for chart
       const seriesMap = new Map<string, { revenue: number; ordersCount: number }>();
-      for (const ord of [...orders].reverse()) {
+      for (const ord of [...orders].reverse().filter(isConfirmedOrder)) {
         const dt = ord.created_at ? new Date(String(ord.created_at)) : new Date();
         const label = new Intl.DateTimeFormat('fa-IR', { month: 'short', day: 'numeric' }).format(dt);
         const cur = seriesMap.get(label) || { revenue: 0, ordersCount: 0 };
@@ -159,14 +172,16 @@ export function createAdminRouter(deps: {
         seriesMap.set(label, cur);
       }
       const revenueSeries = Array.from(seriesMap.entries())
-        .slice(-10)
+        .slice(-14)
         .map(([label, v]) => ({ label, ...v }));
 
-      const statuses = ['paid', 'preparing', 'shipped', 'delivered'] as const;
-      const statusBreakdown = statuses.map((st) => ({
-        status: st,
-        count: orders.filter((o) => o.status === st).length,
-      }));
+      const statuses = ['pending_payment', 'paid', 'preparing', 'shipped', 'delivered', 'cancelled'] as const;
+      const statusBreakdown = statuses
+        .map((st) => ({
+          status: st,
+          count: orders.filter((o) => o.status === st).length,
+        }))
+        .filter((item) => item.count > 0);
 
       res.json({
         metrics: {
@@ -176,6 +191,8 @@ export function createAdminRouter(deps: {
           lowStockCount: lowStockList.length,
           totalOrders: orders.length,
           pendingOrdersCount,
+          pendingPaymentCount,
+          cancelledOrdersCount,
           totalCustomers: usersRes.count ?? 0,
           confirmedRevenue,
         },
@@ -780,6 +797,11 @@ function mapOrderRow(row: Record<string, unknown>) {
     shippingAddress: String(row.shipping_address || ''),
     postalCode: String(row.postal_code || ''),
     deliverySlot: row.delivery_slot === 'standard' ? 'standard' : 'express',
+    shippingMethod: row.shipping_method ? String(row.shipping_method) : null,
+    shippingMethodLabel: row.shipping_method_label ? String(row.shipping_method_label) : null,
+    paymentMethod: row.payment_method ? String(row.payment_method) : null,
+    paymentMethodLabel: row.payment_method_label ? String(row.payment_method_label) : null,
+    paymentStatus: row.payment_status ? String(row.payment_status) : undefined,
     couponCode: row.coupon_code ? String(row.coupon_code) : null,
     subtotal: Number(row.subtotal || 0),
     productDiscount: Number(row.discount_total || 0),
