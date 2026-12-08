@@ -1852,22 +1852,52 @@ function normalizeStoreShippingMethods(
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+function normalizeMenuAccent(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  if (typeof value === 'string') {
+    const cleaned = value.trim().toLowerCase();
+    if (
+      !cleaned ||
+      cleaned === 'false' ||
+      cleaned === '0' ||
+      cleaned === 'no' ||
+      cleaned === 'none' ||
+      cleaned === 'off' ||
+      cleaned === 'normal' ||
+      cleaned === 'default'
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 function normalizeStoreMenuLinks(
   raw: unknown,
   fallback: StoreMenuLinkItem[]
 ): StoreMenuLinkItem[] {
   if (!Array.isArray(raw)) return fallback.map((l) => ({ ...l }));
+  const seenIds = new Set<string>();
   return raw
     .map((item, idx): StoreMenuLinkItem | null => {
       if (!isRecord(item)) return null;
       const categoryId = toOptionalString(item.categoryId ?? item.category_id);
-      const accent = toOptionalString(item.accent);
+      const rawId = toStringSafe(item.id, '').trim() || `menu-${idx + 1}`;
+      let uniqueId = rawId;
+      let suffix = 2;
+      while (seenIds.has(uniqueId)) {
+        uniqueId = `${rawId}-${suffix}`;
+        suffix += 1;
+      }
+      seenIds.add(uniqueId);
       return {
-        id: toStringSafe(item.id, `menu-${idx + 1}`),
+        id: uniqueId,
         label: toStringSafe(item.label, ''),
         href: toStringSafe(item.href, '/catalog'),
         ...(categoryId ? { categoryId } : {}),
-        ...(accent ? { accent } : {}),
+        accent: normalizeMenuAccent(item.accent),
         isActive: toBooleanSafe(item.isActive ?? item.is_active, true),
         sortOrder: Math.floor(toFiniteNumber(item.sortOrder ?? item.sort_order, idx + 1)),
         openInNewTab: toBooleanSafe(item.openInNewTab ?? item.open_in_new_tab, false),

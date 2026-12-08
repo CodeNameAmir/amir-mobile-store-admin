@@ -3136,12 +3136,12 @@ export function createAdminPhaseRouter(deps: {
       },
       menus: {
         headerLinks: [
-          { id: 'menu-phones', label: 'گوشی موبایل', href: '/catalog?category=phones', categoryId: 'phones', isActive: true, sortOrder: 1 },
-          { id: 'menu-tablets', label: 'تبلت', href: '/catalog?category=tablets', categoryId: 'tablets', isActive: true, sortOrder: 2 },
-          { id: 'menu-watches', label: 'ساعت هوشمند', href: '/catalog?category=smartwatches', categoryId: 'smartwatches', isActive: true, sortOrder: 3 },
-          { id: 'menu-audio', label: 'هدفون و ایرپاد', href: '/catalog?category=audio', categoryId: 'audio', isActive: true, sortOrder: 4 },
-          { id: 'menu-deals', label: 'پیشنهاد ویژه', href: '/catalog?deals=true', accent: 'primary', isActive: true, sortOrder: 5 },
-          { id: 'menu-blog', label: 'وبلاگ', href: '/blog', isActive: true, sortOrder: 6 },
+          { id: 'menu-phones', label: 'گوشی موبایل', href: '/catalog?category=phones', categoryId: 'phones', accent: false, isActive: true, sortOrder: 1 },
+          { id: 'menu-tablets', label: 'تبلت', href: '/catalog?category=tablets', categoryId: 'tablets', accent: false, isActive: true, sortOrder: 2 },
+          { id: 'menu-watches', label: 'ساعت هوشمند', href: '/catalog?category=smartwatches', categoryId: 'smartwatches', accent: false, isActive: true, sortOrder: 3 },
+          { id: 'menu-audio', label: 'هدفون و ایرپاد', href: '/catalog?category=audio', categoryId: 'audio', accent: false, isActive: true, sortOrder: 4 },
+          { id: 'menu-deals', label: 'پیشنهاد ویژه', href: '/catalog?deals=true', accent: true, isActive: true, sortOrder: 5 },
+          { id: 'menu-blog', label: 'وبلاگ', href: '/blog', accent: false, isActive: true, sortOrder: 6 },
         ],
       },
       footer: {
@@ -3212,8 +3212,44 @@ export function createAdminPhaseRouter(deps: {
     return out;
   };
 
+  const normalizeMenuAccentServer = (value: unknown): boolean => {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number') return value !== 0;
+    if (typeof value === 'string') {
+      const cleaned = value.trim().toLowerCase();
+      return !(
+        !cleaned ||
+        cleaned === 'false' ||
+        cleaned === '0' ||
+        cleaned === 'no' ||
+        cleaned === 'none' ||
+        cleaned === 'off' ||
+        cleaned === 'normal' ||
+        cleaned === 'default'
+      );
+    }
+    return false;
+  };
+
   const syncSettingsDerivedFields = (s: Record<string, any>) => ({
     ...s,
+    ...(s.menus && Array.isArray(s.menus.headerLinks)
+      ? {
+          menus: {
+            ...s.menus,
+            headerLinks: s.menus.headerLinks.map((link: any, idx: number) => ({
+              ...link,
+              id: String(link?.id || `menu-${idx + 1}`),
+              accent: normalizeMenuAccentServer(link?.accent),
+              isActive: link?.isActive !== false,
+              openInNewTab: Boolean(link?.openInNewTab),
+              sortOrder: Number.isFinite(Number(link?.sortOrder))
+                ? Math.floor(Number(link.sortOrder))
+                : idx + 1,
+            })),
+          },
+        }
+      : {}),
     supportPhone: String(s.contact?.phone ?? s.supportPhone ?? ''),
     freeShippingThreshold: Math.max(
       0,

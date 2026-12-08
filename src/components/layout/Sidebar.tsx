@@ -45,31 +45,51 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    title: 'فروش و کاتالوگ',
+    title: 'نمای کلی و تحلیل',
     items: [
       { to: '/', label: 'داشبورد عملکرد', icon: LayoutDashboard, permissions: ['dashboard.read'] },
-      { to: '/products', label: 'محصولات', icon: Package, permissions: ['products.read'] },
-      { to: '/brands', label: 'برندها', icon: Award, permissions: ['catalog.manage', 'products.read'] },
-      { to: '/catalog', label: 'کاتالوگ و مشخصات پایه', icon: FolderTree, permissions: ['catalog.manage', 'products.read'] },
-      { to: '/inventory', label: 'انبار و موجودی', icon: Boxes, permissions: ['inventory.read', 'inventory.adjust'] },
-      { to: '/imei', label: 'رجیستری IMEI و سریال', icon: Barcode, permissions: ['imei.manage', 'inventory.read'] },
-      { to: '/orders', label: 'سفارش‌ها', icon: ClipboardList, permissions: ['orders.read'] },
-      { to: '/payments', label: 'پرداخت‌ها و استرداد', icon: CreditCard, permissions: ['payments.read'] },
-      { to: '/returns', label: 'مرجوعی کالا (RMA)', icon: RotateCcw, permissions: ['orders.read', 'payments.read'] },
-      { to: '/coupons', label: 'کدهای تخفیف', icon: TicketPercent, permissions: ['coupons.manage'] },
-      { to: '/back-in-stock', label: 'اطلاع‌رسانی موجودی', icon: BellRing, permissions: ['products.read', 'inventory.read'] },
+      { to: '/reports', label: 'گزارش‌ها و تحلیل فروش', icon: BarChart3, permissions: ['reports.read'] },
     ],
   },
   {
-    title: 'کاربران و سامانه',
+    title: 'محصولات و انبار',
+    items: [
+      { to: '/products', label: 'محصولات', icon: Package, permissions: ['products.read'] },
+      { to: '/catalog', label: 'دسته‌بندی و مشخصات فنی', icon: FolderTree, permissions: ['catalog.manage', 'products.read'] },
+      { to: '/brands', label: 'برندها', icon: Award, permissions: ['catalog.manage', 'products.read'] },
+      { to: '/inventory', label: 'انبار و موجودی', icon: Boxes, permissions: ['inventory.read', 'inventory.adjust'] },
+      { to: '/imei', label: 'رجیستری IMEI و سریال', icon: Barcode, permissions: ['imei.manage', 'inventory.read'] },
+    ],
+  },
+  {
+    title: 'سفارش‌ها و امور مالی',
+    items: [
+      { to: '/orders', label: 'سفارش‌ها', icon: ClipboardList, permissions: ['orders.read'] },
+      { to: '/payments', label: 'پرداخت‌ها و استرداد', icon: CreditCard, permissions: ['payments.read'] },
+      { to: '/returns', label: 'مرجوعی کالا (RMA)', icon: RotateCcw, permissions: ['orders.read', 'payments.read'] },
+    ],
+  },
+  {
+    title: 'مشتریان، بازاریابی و پشتیبانی',
     items: [
       { to: '/customers', label: 'مشتریان و دسترسی‌ها', icon: Users, permissions: ['customers.read', 'admins.manage'] },
-      { to: '/notifications', label: 'مرکز اعلان‌ها و پیام‌رسانی', icon: Bell, permissions: ['dashboard.read', 'support.manage', 'settings.manage'] },
       { to: '/support', label: 'پشتیبانی، نظرات و پرسش', icon: MessageSquare, permissions: ['support.manage'] },
+      { to: '/coupons', label: 'کدهای تخفیف', icon: TicketPercent, permissions: ['coupons.manage'] },
+      { to: '/back-in-stock', label: 'اطلاع‌رسانی موجودی', icon: BellRing, permissions: ['products.read', 'inventory.read'] },
+      { to: '/notifications', label: 'مرکز اعلان‌ها و پیام‌رسانی', icon: Bell, permissions: ['dashboard.read', 'support.manage', 'settings.manage'] },
+    ],
+  },
+  {
+    title: 'محتوا و سئو ویترین',
+    items: [
       { to: '/home-slides', label: 'اسلایدر صفحه اصلی', icon: GalleryHorizontalEnd, permissions: ['content.manage'] },
       { to: '/content', label: 'مدیریت محتوا و وبلاگ', icon: FileText, permissions: ['content.manage'] },
       { to: '/seo', label: 'مرکز سئو و بهینه‌سازی', icon: Globe, permissions: ['content.manage', 'settings.manage'] },
-      { to: '/reports', label: 'گزارش‌ها و تحلیل فروش', icon: BarChart3, permissions: ['reports.read'] },
+    ],
+  },
+  {
+    title: 'سامانه و تنظیمات',
+    items: [
       { to: '/audit-logs', label: 'گزارش رویدادها', icon: History, permissions: ['audit.read'] },
       { to: '/settings', label: 'تنظیمات فروشگاه و امنیت', icon: Settings, permissions: ['settings.manage', 'dashboard.read'] },
     ],
@@ -85,6 +105,11 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const { pathname } = useRouter();
   const { user, canAny, logout } = useAuth();
   const { unreadCount } = useNotifications();
+
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => canAny(item.permissions)),
+  })).filter((group) => group.items.length > 0);
 
   const renderContent = (isMobile: boolean) => (
     <div className="flex h-full flex-col bg-white border-l border-black/[0.08]">
@@ -116,16 +141,16 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="منوی اصلی مدیریت">
-        {NAV_GROUPS.map((group, groupIdx) => {
-          const visibleItems = group.items.filter((item) => canAny(item.permissions));
-          if (visibleItems.length === 0) return null;
-          return (
-          <div key={group.title} className={groupIdx > 0 ? 'mt-6' : ''}>
-            <p className="px-2.5 mb-2 text-[11px] font-medium text-[#7c818c]">
+        {visibleGroups.map((group, groupIdx) => (
+          <div
+            key={group.title}
+            className={groupIdx > 0 ? 'mt-3.5 pt-3.5 border-t border-black/[0.06]' : ''}
+          >
+            <p className="px-2.5 mb-1.5 text-[11px] font-medium text-[#7c818c]">
               {group.title}
             </p>
             <div className="space-y-0.5">
-              {visibleItems.map((item) => {
+              {group.items.map((item) => {
                 const Icon = item.icon;
                 const active =
                   item.to === '/'
@@ -167,8 +192,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
               })}
             </div>
           </div>
-          );
-        })}
+        ))}
       </nav>
 
       <div className="p-3 border-t border-black/[0.08] space-y-2">
@@ -207,7 +231,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
 
   return (
     <>
-      <aside className="ams-no-print hidden lg:block w-60 shrink-0 sticky top-0 h-screen">
+      <aside className="ams-no-print hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         {renderContent(false)}
       </aside>
 

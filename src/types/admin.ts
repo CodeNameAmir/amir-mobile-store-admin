@@ -1602,7 +1602,7 @@ export interface StoreMenuLinkItem {
   label: string;
   href: string;
   categoryId?: string;
-  accent?: string;
+  accent?: boolean;
   isActive: boolean;
   sortOrder: number;
   openInNewTab?: boolean;

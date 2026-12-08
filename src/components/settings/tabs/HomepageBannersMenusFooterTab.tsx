@@ -125,9 +125,10 @@ export function HomepageBannersMenusFooterTab({
   const addHeaderLink = () => {
     const nextSort = menus.headerLinks.length + 1;
     const item: StoreMenuLinkItem = {
-      id: `menu-${Date.now().toString(36)}`,
+      id: `menu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       label: '',
       href: '/catalog',
+      accent: false,
       isActive: true,
       sortOrder: nextSort,
       openInNewTab: false,
@@ -569,7 +570,7 @@ export function HomepageBannersMenusFooterTab({
         <div className="space-y-2.5">
           {menus.headerLinks.map((link, idx) => (
             <div
-              key={link.id}
+              key={`${link.id}-${idx}`}
               className="p-3.5 rounded-xl border border-black/[0.08] bg-[#f6f6f7] space-y-3"
             >
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
@@ -606,15 +607,16 @@ export function HomepageBannersMenusFooterTab({
                   />
                 </div>
                 <div className="md:col-span-3">
-                  <Input
+                  <Select
                     label="تاکید بصری (Accent)"
-                    dir="ltr"
-                    value={link.accent ?? ''}
+                    value={link.accent ? 'true' : 'false'}
                     onChange={(e) =>
-                      updateHeaderLink(idx, { accent: e.target.value || undefined })
+                      updateHeaderLink(idx, { accent: e.target.value === 'true' })
                     }
-                    placeholder="primary"
-                    className="font-mono"
+                    options={[
+                      { value: 'false', label: 'عادی (پیش‌فرض)' },
+                      { value: 'true', label: 'برجسته و متمایز (فعال)' },
+                    ]}
                   />
                 </div>
               </div>
@@ -622,13 +624,13 @@ export function HomepageBannersMenusFooterTab({
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-black/[0.06]">
                 <div className="flex flex-wrap items-center gap-4">
                   <SwitchToggle
-                    id={`menu-active-${link.id}`}
+                    id={`menu-active-${link.id}-${idx}`}
                     checked={link.isActive}
                     onChange={(checked) => updateHeaderLink(idx, { isActive: checked })}
                     label="فعال"
                   />
                   <SwitchToggle
-                    id={`menu-tab-${link.id}`}
+                    id={`menu-tab-${link.id}-${idx}`}
                     checked={Boolean(link.openInNewTab)}
                     onChange={(checked) => updateHeaderLink(idx, { openInNewTab: checked })}
                     label="باز شدن در تب جدید"

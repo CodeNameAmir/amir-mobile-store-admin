@@ -858,6 +858,34 @@ test('parseGeneralStoreSettingsResponse, normalizeStoreBannerItem, and order tax
   assert.equal(banner.sortOrder, 2);
 });
 
+test('parseGeneralStoreSettingsResponse normalizes headerLinks accent strictly as per-item boolean', () => {
+  const parsed = parseGeneralStoreSettingsResponse({
+    settings: {
+      menus: {
+        headerLinks: [
+          { id: 'l-1', label: 'گوشی', href: '/phones', accent: false, isActive: true, sortOrder: 1 },
+          { id: 'l-2', label: 'تبلت', href: '/tablets', accent: 'false', isActive: true, sortOrder: 2 },
+          { id: 'l-3', label: 'ساعت', href: '/watches', accent: '0', isActive: true, sortOrder: 3 },
+          { id: 'l-4', label: 'هدفون', href: '/audio', isActive: true, sortOrder: 4 },
+          { id: 'l-5', label: 'پیشنهاد ویژه', href: '/deals', accent: true, isActive: true, sortOrder: 5 },
+          { id: 'l-6', label: 'تخفیف', href: '/offers', accent: 'primary', isActive: true, sortOrder: 6 },
+          { id: 'l-dup', label: 'لینک ۷', href: '/l7', accent: false, isActive: true, sortOrder: 7 },
+          { id: 'l-dup', label: 'لینک ۸', href: '/l8', accent: false, isActive: true, sortOrder: 8 },
+          { id: 'l-9', label: 'لینک ۹', href: '/l9', accent: 'none', isActive: true, sortOrder: 9 },
+        ],
+      },
+    },
+  });
+
+  const links = parsed.settings.menus.headerLinks;
+  assert.equal(links.length, 9);
+  assert.deepEqual(
+    links.map((l) => l.accent),
+    [false, false, false, false, true, true, false, false, false]
+  );
+  assert.equal(new Set(links.map((l) => l.id)).size, 9);
+});
+
 
 
 
