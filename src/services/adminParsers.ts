@@ -1072,7 +1072,12 @@ export function normalizeCoupon(raw: unknown, idx = 0): CouponItem {
     : [];
 
   const parsedProductIds = normalizeIdStringArray(
-    row.allowedProductIds ?? row.allowed_product_ids
+    row.allowedProductIds ??
+      row.allowed_product_ids ??
+      row.applicableProductIds ??
+      row.applicable_product_ids ??
+      row.productIds ??
+      row.product_ids
   );
   const allowedProductIds =
     parsedProductIds.length > 0

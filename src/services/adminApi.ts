@@ -302,6 +302,25 @@ function isMinimalAck(raw: unknown): boolean {
   return Boolean(obj.ok === true || obj.updated === true || obj.success === true);
 }
 
+function serializeCouponInput(input: Partial<CouponInput>): Record<string, unknown> {
+  const payload: Record<string, unknown> = { ...input };
+  if (input.allowedProductIds !== undefined) {
+    const cleanedProducts = Array.from(
+      new Set(input.allowedProductIds.map((id) => String(id).trim()).filter(Boolean))
+    );
+    payload.allowedProductIds = cleanedProducts;
+    payload.allowed_product_ids = cleanedProducts;
+  }
+  if (input.allowedUserIds !== undefined) {
+    const cleanedUsers = Array.from(
+      new Set(input.allowedUserIds.map((id) => String(id).trim()).filter(Boolean))
+    );
+    payload.allowedUserIds = cleanedUsers;
+    payload.allowed_user_ids = cleanedUsers;
+  }
+  return payload;
+}
+
 export const adminApi = {
   // Authentication (reuses existing Express auth endpoints)
   async getMe(): Promise<AuthMeResponse> {
@@ -1434,9 +1453,10 @@ export const adminApi = {
   },
 
   async createCoupon(input: CouponInput): Promise<{ coupon: CouponItem }> {
+    const payload = serializeCouponInput(input);
     const raw = await requestJson<unknown>('/api/admin/coupons', {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify(payload),
     });
     invalidateCachePrefix('coupons:');
     invalidateCachePrefix('audit-logs:');
@@ -1452,7 +1472,7 @@ export const adminApi = {
 
   async updateCoupon(code: string, input: Partial<CouponInput>): Promise<{ coupon: CouponItem }> {
     const encoded = encodeURIComponent(code.trim());
-    const body = JSON.stringify(input);
+    const body = JSON.stringify(serializeCouponInput(input));
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/coupons/${encoded}`, method: 'PATCH', body },
       { path: `/api/admin/coupons/${encoded}`, method: 'PUT', body },

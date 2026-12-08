@@ -886,6 +886,16 @@ test('parseGeneralStoreSettingsResponse normalizes headerLinks accent strictly a
   assert.equal(new Set(links.map((l) => l.id)).size, 9);
 });
 
+test('normalizeCoupon parses applicable_product_ids and product_ids aliases cleanly', () => {
+  const fromApplicable = normalizeCoupon({
+    code: 'ONLY-IPHONE',
+    discount_type: 'percent',
+    discount_value: 12,
+    applicable_product_ids: ['iphone-16-pro', 'iphone-16-pro'],
+  });
+  assert.deepEqual(fromApplicable.allowedProductIds, ['iphone-16-pro']);
+});
+
 
 
 

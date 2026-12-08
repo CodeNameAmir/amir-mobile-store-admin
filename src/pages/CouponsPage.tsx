@@ -141,8 +141,15 @@ export function CouponsPage() {
     if (products.length > 0 || productsLoading) return;
     setProductsLoading(true);
     try {
-      const res = await adminApi.listProducts({ page: 1, pageSize: 100 });
-      setProducts(Array.isArray(res.items) ? res.items : []);
+      const collected: Product[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const res = await adminApi.listProducts({ page, pageSize: 100 });
+        const pageItems = Array.isArray(res.items) ? res.items : [];
+        collected.push(...pageItems);
+        const totalPages = Number(res.totalPages || 1);
+        if (page >= totalPages || pageItems.length === 0) break;
+      }
+      setProducts(collected);
     } catch {
       // Optional product list for product-specific coupon targeting
     } finally {
@@ -1172,14 +1179,25 @@ export function CouponsPage() {
                     محصولات مجاز (کد تخفیف مخصوص یک یا چند کالا)
                   </span>
                 </div>
-                <span className="text-[11px] text-[#52565e] tabular-nums-fa">
-                  {(form.allowedProductIds ?? []).length > 0
-                    ? `${toPersianDigits((form.allowedProductIds ?? []).length)} کالا انتخاب‌شده`
-                    : 'همه محصولات فروشگاه'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {(form.allowedProductIds ?? []).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, allowedProductIds: [] }))}
+                      className="text-[11px] text-[#0f49bd] hover:underline"
+                    >
+                      پاک کردن انتخاب‌ها
+                    </button>
+                  )}
+                  <span className="text-[11px] text-[#52565e] tabular-nums-fa">
+                    {(form.allowedProductIds ?? []).length > 0
+                      ? `${toPersianDigits((form.allowedProductIds ?? []).length)} کالا انتخاب‌شده`
+                      : 'همه محصولات فروشگاه'}
+                  </span>
+                </div>
               </div>
               <p className="text-[11px] text-[#52565e]">
-                در صورت انتخاب یک یا چند کالا، این کد تخفیف فقط روی همان کالاها در سبد خرید اعمال می‌شود. در صورت خالی ماندن، برای کل سبد خرید معتبر است.
+                در صورت انتخاب یک یا چند کالا، تخفیف فقط روی قیمت همان کالاهای منتخب محاسبه و اعمال می‌شود و سایر محصولات سبد خرید تخفیف نمی‌گیرند. در صورت خالی ماندن، کد برای کل سبد خرید معتبر است.
               </p>
 
               {(form.allowedProductIds ?? []).length > 0 && (

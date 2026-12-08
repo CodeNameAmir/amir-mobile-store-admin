@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import type {
   AdminCustomerSummary,
+  CouponItem,
   DeliverySlot,
   ManualOrderItemInput,
   OrderPaymentStatus,
@@ -14,6 +15,7 @@ import { ApiError } from '../../services/apiClient';
 import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
 import { formatToman, formatTomanWords, toEnglishDigits, toPersianDigits } from '../../utils/formatters';
+import { evaluateCouponForOrderItems } from '../../utils/couponDiscount';
 import {
   computeManualOrderTotals,
   generateManualOrderCode,
@@ -84,6 +86,7 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
 
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<AdminCustomerSummary[]>([]);
+  const [coupons, setCoupons] = useState<CouponItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
 
   const [productSearch, setProductSearch] = useState('');
@@ -102,6 +105,11 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   const [shippingCost, setShippingCost] = useState<number>(0);
   const [couponCode, setCouponCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState<number>(0);
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null);
+  const [couponFeedback, setCouponFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [shaparakRef, setShaparakRef] = useState('');
   const [adminNote, setAdminNote] = useState('');
 
@@ -127,6 +135,8 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     setShippingCost(0);
     setCouponCode('');
     setCouponDiscount(0);
+    setAppliedCouponCode(null);
+    setCouponFeedback(null);
     setShaparakRef('');
     setAdminNote('');
     setItems([]);
@@ -141,13 +151,16 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     Promise.all([
       adminApi.listProducts({ page: 1, pageSize: 100 }).catch(() => ({ items: [] as Product[] })),
       adminApi.listCustomers({ page: 1, pageSize: 50 }).catch(() => ({ items: [] as AdminCustomerSummary[] })),
+      adminApi.listCoupons().catch(() => ({ coupons: [] as CouponItem[] })),
     ])
-      .then(([prodRes, custRes]) => {
+      .then(([prodRes, custRes, couponRes]) => {
         if (!active) return;
         const safeProds = Array.isArray(prodRes.items) ? prodRes.items : [];
         const safeCusts = Array.isArray(custRes.items) ? custRes.items : [];
+        const safeCoupons = Array.isArray(couponRes.coupons) ? couponRes.coupons : [];
         setProducts(safeProds);
         setCustomers(safeCusts);
+        setCoupons(safeCoupons);
         if (safeProds.length > 0) {
           setSelectedProductId(safeProds[0].id);
         }
@@ -160,6 +173,54 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
       active = false;
     };
   }, [open]);
+
+  const applyCouponByCode = (rawCode: string, currentItems: DraftOrderLine[], currentUserId: string) => {
+    const normalized = toEnglishDigits(rawCode).trim().toUpperCase();
+    if (!normalized) {
+      setAppliedCouponCode(null);
+      setCouponDiscount(0);
+      setCouponFeedback(null);
+      return;
+    }
+    const matched = coupons.find((c) => c.code.trim().toUpperCase() === normalized);
+    if (!matched) {
+      setAppliedCouponCode(null);
+      setCouponDiscount(0);
+      setCouponFeedback({
+        tone: 'error',
+        text: `کد تخفیف «${normalized}» در فهرست کوپن‌های فروشگاه یافت نشد.`,
+      });
+      return;
+    }
+
+    const evaluation = evaluateCouponForOrderItems(matched, currentItems, {
+      userId: currentUserId || null,
+    });
+    if (!evaluation.valid) {
+      setAppliedCouponCode(null);
+      setCouponDiscount(0);
+      setCouponFeedback({
+        tone: 'error',
+        text: evaluation.error || 'امکان اعمال این کد تخفیف روی اقلام فعلی وجود ندارد.',
+      });
+      return;
+    }
+
+    setAppliedCouponCode(matched.code);
+    setCouponDiscount(evaluation.discountAmount);
+    setCouponFeedback({
+      tone: 'success',
+      text: evaluation.isProductRestricted
+        ? `فقط برای کالاهای مجاز اعمال شد (${toPersianDigits(evaluation.matchedProductIds.length)} کالا · مبلغ مشمول ${formatToman(evaluation.eligibleSubtotal)} · تخفیف ${formatToman(evaluation.discountAmount)})`
+        : `کد تخفیف روی کل اقلام سفارش اعمال شد (تخفیف ${formatToman(evaluation.discountAmount)})`,
+    });
+  };
+
+  useEffect(() => {
+    if (!appliedCouponCode) return;
+    applyCouponByCode(appliedCouponCode, items, userId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, userId]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -722,7 +783,11 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             <PriceInput
               id="mo-discount"
               value={couponDiscount}
-              onChange={(val) => setCouponDiscount(val ?? 0)}
+              onChange={(val) => {
+                setAppliedCouponCode(null);
+                setCouponFeedback(null);
+                setCouponDiscount(val ?? 0);
+              }}
             />
           </div>
 
@@ -730,15 +795,41 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             <label htmlFor="mo-coupon-code" className="block text-xs font-medium text-[#111315] mb-1">
               کد کوپن (اختیاری)
             </label>
-            <input
-              id="mo-coupon-code"
-              type="text"
-              dir="ltr"
-              value={couponCode}
-              onChange={(e) => setCouponCode(toEnglishDigits(e.target.value).toUpperCase())}
-              placeholder="VIP10"
-              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="mo-coupon-code"
+                type="text"
+                dir="ltr"
+                value={couponCode}
+                onChange={(e) => {
+                  setCouponCode(toEnglishDigits(e.target.value).toUpperCase());
+                  if (appliedCouponCode) {
+                    setAppliedCouponCode(null);
+                    setCouponFeedback(null);
+                  }
+                }}
+                placeholder="VIP10"
+                className="flex-1 h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!couponCode.trim()}
+                onClick={() => applyCouponByCode(couponCode, items, userId)}
+              >
+                اعمال کد
+              </Button>
+            </div>
+            {couponFeedback && (
+              <p
+                className={`mt-1 text-[11px] tabular-nums-fa ${
+                  couponFeedback.tone === 'error' ? 'text-[#b42318]' : 'text-[#027a48]'
+                }`}
+              >
+                {couponFeedback.text}
+              </p>
+            )}
           </div>
 
           <div>

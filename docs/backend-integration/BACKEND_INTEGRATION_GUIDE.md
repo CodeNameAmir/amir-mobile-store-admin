@@ -917,6 +917,8 @@ app.get('/api/orders/:code', async (req, res, next) => {
 ```ts
 import {
   createAdminPhaseRouter,
+  createPublicCouponRouter,
+  evaluateStorefrontCoupon,
   apiNotFoundJsonHandler,
 } from './express-admin-phase-routes.ts';
 
@@ -924,7 +926,12 @@ import {
 adminRouter.use(createAdminPhaseRouter({ supabase }));
 app.use('/api/admin', adminRouter);
 
-// ۲. الزامی: پیش از app.get('*', ...) (مسیر SPA)، خطای ۴۰۴ JSON برای مسیرهای ناشناخته API برگردانید:
+// ۲. مونت کردن مسیر اعتبارسنجی کد تخفیف ویترین (محاسبه فقط روی کالاهای مجاز allowed_product_ids):
+app.use('/api/coupons', createPublicCouponRouter({ supabase }));
+// همچنین در ثبت سفارش ویترین (POST /api/orders) از `evaluateStorefrontCoupon(supabase, { code, userId, items })`
+// یا تابع دیتابیسی `public.ams_calculate_coupon_discount` استفاده کنید تا تخفیف فقط روی اقلام مجاز محاسبه شود.
+
+// ۳. الزامی: پیش از app.get('*', ...) (مسیر SPA)، خطای ۴۰۴ JSON برای مسیرهای ناشناخته API برگردانید:
 app.use('/api', apiNotFoundJsonHandler);
 ```
 

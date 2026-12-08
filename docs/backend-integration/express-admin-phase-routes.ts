@@ -21,6 +21,311 @@ export function apiNotFoundJsonHandler(_req: Request, res: Response): void {
   res.status(404).json({ error: 'مسیر API درخواست‌شده در سرور یافت نشد.' });
 }
 
+export interface StorefrontCouponCartItem {
+  productId?: string;
+  product_id?: string;
+  id?: string;
+  slug?: string;
+  unitPrice?: number;
+  unit_price?: number;
+  price?: number;
+  qty?: number;
+  quantity?: number;
+}
+
+export async function evaluateStorefrontCoupon(
+  supabase: SupabaseClient,
+  params: {
+    code: string;
+    userId?: string | null;
+    items: StorefrontCouponCartItem[];
+  }
+) {
+  const normalizedCode = String(params.code || '').trim().toUpperCase();
+  if (!normalizedCode) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'کد تخفیف وارد نشده است.',
+      cartSubtotal: 0,
+      eligibleSubtotal: 0,
+      discountAmount: 0,
+      isProductRestricted: false,
+      matchedProductIds: [] as string[],
+      itemDiscounts: [] as Array<{
+        index: number;
+        productId: string;
+        eligible: boolean;
+        lineTotal: number;
+        discountAmount: number;
+      }>,
+    };
+  }
+
+  const { data: coupon, error } = await supabase
+    .from('coupons')
+    .select('*')
+    .ilike('code', normalizedCode)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!coupon) {
+    return {
+      valid: false,
+      status: 404,
+      error: 'کد تخفیف واردشده معتبر نیست.',
+      cartSubtotal: 0,
+      eligibleSubtotal: 0,
+      discountAmount: 0,
+      isProductRestricted: false,
+      matchedProductIds: [] as string[],
+      itemDiscounts: [],
+    };
+  }
+
+  const rawItems = Array.isArray(params.items) ? params.items : [];
+  const normalizedLines = rawItems.map((item, index) => {
+    const productId = String(item?.productId ?? item?.product_id ?? item?.id ?? '').trim();
+    const slug = String(item?.slug ?? '').trim();
+    const qty = Math.max(1, Math.trunc(Number(item?.qty ?? item?.quantity ?? 1) || 1));
+    const unitPrice = Math.max(
+      0,
+      Math.round(Number(item?.unitPrice ?? item?.unit_price ?? item?.price ?? 0) || 0)
+    );
+    return { index, productId, slug, qty, unitPrice, lineTotal: unitPrice * qty };
+  });
+
+  const cartSubtotal = normalizedLines.reduce((sum, line) => sum + line.lineTotal, 0);
+
+  const rawAllowedProducts =
+    coupon.allowed_product_ids ?? coupon.applicable_product_ids ?? [];
+  const allowedProductTokens = new Set<string>(
+    (Array.isArray(rawAllowedProducts) ? rawAllowedProducts : [])
+      .map((id: unknown) => String(id || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const isProductRestricted = allowedProductTokens.size > 0;
+
+  // Also resolve slugs <-> IDs from public.products so slug-based or id-based cart items match accurately
+  if (isProductRestricted) {
+    const productTokens = Array.from(
+      new Set(
+        normalizedLines
+          .flatMap((l) => [l.productId, l.slug])
+          .map((v) => v.trim())
+          .filter(Boolean)
+      )
+    );
+    const { data: catalogMatches } = await supabase
+      .from('products')
+      .select('id, slug')
+      .or(
+        [
+          `id.in.(${Array.from(allowedProductTokens).map((t) => `"${t}"`).join(',')})`,
+          ...(productTokens.length > 0
+            ? [
+                `id.in.(${productTokens.map((t) => `"${t}"`).join(',')})`,
+                `slug.in.(${productTokens.map((t) => `"${t}"`).join(',')})`,
+              ]
+            : []),
+        ].join(',')
+      );
+    for (const row of catalogMatches || []) {
+      const idTok = String(row.id || '').trim().toLowerCase();
+      const slugTok = String(row.slug || '').trim().toLowerCase();
+      if (allowedProductTokens.has(idTok) || allowedProductTokens.has(slugTok)) {
+        if (idTok) allowedProductTokens.add(idTok);
+        if (slugTok) allowedProductTokens.add(slugTok);
+      }
+    }
+  }
+
+  const fail = (status: number, message: string) => ({
+    valid: false,
+    status,
+    error: message,
+    cartSubtotal,
+    eligibleSubtotal: 0,
+    discountAmount: 0,
+    isProductRestricted,
+    matchedProductIds: [] as string[],
+    itemDiscounts: normalizedLines.map((l) => ({
+      index: l.index,
+      productId: l.productId,
+      eligible: false,
+      lineTotal: l.lineTotal,
+      discountAmount: 0,
+    })),
+  });
+
+  if (coupon.is_active === false) {
+    return fail(400, 'این کد تخفیف غیرفعال است.');
+  }
+
+  const nowMs = Date.now();
+  if (coupon.starts_at && new Date(coupon.starts_at).getTime() > nowMs) {
+    return fail(400, 'زمان شروع اعتبار این کد تخفیف هنوز فرا نرسیده است.');
+  }
+  if (coupon.expires_at && new Date(coupon.expires_at).getTime() < nowMs) {
+    return fail(400, 'مهلت استفاده از این کد تخفیف به پایان رسیده است.');
+  }
+  if (
+    coupon.usage_limit != null &&
+    Number(coupon.usage_limit) > 0 &&
+    Number(coupon.used_count || 0) >= Number(coupon.usage_limit)
+  ) {
+    return fail(400, 'سقف مجاز استفاده از این کد تخفیف تکمیل شده است.');
+  }
+
+  const allowedUserIds = Array.isArray(coupon.allowed_user_ids)
+    ? coupon.allowed_user_ids.map((u: unknown) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const userId = params.userId ? String(params.userId).trim() : '';
+  if (allowedUserIds.length > 0) {
+    if (!userId || !allowedUserIds.includes(userId)) {
+      return fail(403, 'این کد تخفیف برای حساب کاربری شما مجاز نیست.');
+    }
+  }
+
+  if (coupon.first_purchase_only) {
+    if (!userId) {
+      return fail(401, 'این کد تخفیف ویژه اولین خرید است؛ ابتدا وارد حساب کاربری شوید.');
+    }
+    const { count: priorCount } = await supabase
+      .from('orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .not('status', 'in', '(cancelled,expired,failed)');
+    if ((priorCount ?? 0) > 0) {
+      return fail(400, 'این کد تخفیف فقط برای اولین خرید معتبر است.');
+    }
+  }
+
+  if (coupon.per_user_limit != null && Number(coupon.per_user_limit) > 0 && userId) {
+    const { count: userUses } = await supabase
+      .from('coupon_redemptions')
+      .select('id', { count: 'exact', head: true })
+      .eq('coupon_code', String(coupon.code))
+      .eq('user_id', userId);
+    if ((userUses ?? 0) >= Number(coupon.per_user_limit)) {
+      return fail(400, 'سقف استفاده شما از این کد تخفیف تکمیل شده است.');
+    }
+  }
+
+  if (normalizedLines.length === 0 || cartSubtotal <= 0) {
+    return fail(400, 'سبد خرید برای اعمال کد تخفیف خالی است.');
+  }
+
+  const lineEligibility = normalizedLines.map((line) => {
+    if (!isProductRestricted) return true;
+    const idTok = line.productId.toLowerCase();
+    const slugTok = line.slug.toLowerCase();
+    return (
+      (idTok !== '' && allowedProductTokens.has(idTok)) ||
+      (slugTok !== '' && allowedProductTokens.has(slugTok))
+    );
+  });
+
+  const eligibleLines = normalizedLines.filter((_, idx) => lineEligibility[idx]);
+  const eligibleSubtotal = eligibleLines.reduce((sum, line) => sum + line.lineTotal, 0);
+
+  if (isProductRestricted && eligibleLines.length === 0) {
+    return fail(
+      400,
+      'این کد تخفیف فقط برای محصولات منتخب معتبر است و هیچ‌کدام در سبد خرید شما وجود ندارد.'
+    );
+  }
+
+  if (eligibleSubtotal <= 0) {
+    return fail(400, 'مبلغ کالاهای مشمول این کد تخفیف برای محاسبه تخفیف کافی نیست.');
+  }
+
+  const minOrderAmount = Math.max(0, Number(coupon.min_order_amount || 0));
+  if (minOrderAmount > 0 && cartSubtotal < minOrderAmount) {
+    return fail(400, 'مبلغ سبد خرید به حداقل نصاب لازم برای استفاده از این کد تخفیف نرسیده است.');
+  }
+
+  let discountAmount = 0;
+  if (coupon.discount_type === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(coupon.discount_value || 0)));
+    discountAmount = Math.round((eligibleSubtotal * pct) / 100);
+    if (coupon.max_discount != null && Number(coupon.max_discount) > 0) {
+      discountAmount = Math.min(discountAmount, Math.round(Number(coupon.max_discount)));
+    }
+  } else {
+    discountAmount = Math.max(0, Math.round(Number(coupon.discount_value || 0)));
+  }
+
+  // Strictly cap at eligibleSubtotal so non-eligible cart items NEVER receive discount
+  discountAmount = Math.max(0, Math.min(discountAmount, eligibleSubtotal));
+
+  const itemDiscounts = normalizedLines.map((line, idx) => ({
+    index: line.index,
+    productId: line.productId,
+    eligible: lineEligibility[idx],
+    lineTotal: line.lineTotal,
+    discountAmount: 0,
+  }));
+
+  if (discountAmount > 0 && eligibleLines.length > 0) {
+    let allocated = 0;
+    let largestIdx = eligibleLines[0].index;
+    let largestTotal = -1;
+    for (const line of eligibleLines) {
+      if (line.lineTotal > largestTotal) {
+        largestTotal = line.lineTotal;
+        largestIdx = line.index;
+      }
+      const share = Math.floor((discountAmount * line.lineTotal) / eligibleSubtotal);
+      itemDiscounts[line.index].discountAmount = share;
+      allocated += share;
+    }
+    const remainder = discountAmount - allocated;
+    if (remainder > 0) {
+      itemDiscounts[largestIdx].discountAmount += remainder;
+    }
+  }
+
+  return {
+    valid: true,
+    status: 200,
+    couponCode: String(coupon.code),
+    discountType: coupon.discount_type === 'fixed' ? 'fixed' : 'percent',
+    discountValue: Number(coupon.discount_value || 0),
+    cartSubtotal,
+    eligibleSubtotal,
+    discountAmount,
+    isProductRestricted,
+    matchedProductIds: Array.from(new Set(eligibleLines.map((l) => l.productId).filter(Boolean))),
+    itemDiscounts,
+  };
+}
+
+export function createPublicCouponRouter(deps: { supabase: SupabaseClient }): Router {
+  const router = express.Router();
+  const handleValidate = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const b = req.body || {};
+      const items = Array.isArray(b.items) ? b.items : Array.isArray(b.cartItems) ? b.cartItems : [];
+      const result = await evaluateStorefrontCoupon(deps.supabase, {
+        code: String(b.code || b.couponCode || ''),
+        userId: req.authUser?.id ?? (b.userId ? String(b.userId) : null),
+        items,
+      });
+      if (!result.valid) {
+        res.status(result.status || 400).json(result);
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.post('/validate', handleValidate);
+  router.post('/apply', handleValidate);
+  return router;
+}
+
 export function createAdminPhaseRouter(deps: {
   supabase: SupabaseClient;
   sendEmail?: (params: {
@@ -269,6 +574,62 @@ export function createAdminPhaseRouter(deps: {
   // =========================================================================
   // 1. COUPONS & REDEMPTIONS (public.coupons + public.coupon_redemptions)
   // =========================================================================
+  const hydrateCouponRows = async (coupons: any[]) => {
+    const userIdSet = new Set<string>();
+    const productIdSet = new Set<string>();
+    for (const c of coupons) {
+      const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids : [];
+      for (const uid of userIds) {
+        if (uid) userIdSet.add(String(uid));
+      }
+      const prodIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids : [];
+      for (const pid of prodIds) {
+        if (pid) productIdSet.add(String(pid));
+      }
+    }
+
+    const userMap = new Map<string, Record<string, unknown>>();
+    if (userIdSet.size > 0) {
+      const { data: usersData } = await supabase
+        .from('app_users')
+        .select('id, full_name, email, phone')
+        .in('id', Array.from(userIdSet));
+      for (const u of usersData || []) {
+        userMap.set(String(u.id), u);
+      }
+    }
+
+    const productMap = new Map<string, Record<string, unknown>>();
+    if (productIdSet.size > 0) {
+      const { data: productsData } = await supabase
+        .from('products')
+        .select('id, name_fa, brand, price, image_url')
+        .in('id', Array.from(productIdSet));
+      for (const p of productsData || []) {
+        productMap.set(String(p.id), p);
+      }
+    }
+
+    return coupons.map((c) => {
+      const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids.map(String) : [];
+      const allowed_users = userIds
+        .map((uid) => userMap.get(uid))
+        .filter((u): u is Record<string, unknown> => Boolean(u));
+      const productIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids.map(String) : [];
+      const allowed_products = productIds
+        .map((pid) => productMap.get(pid))
+        .filter((p): p is Record<string, unknown> => Boolean(p));
+      return {
+        ...c,
+        first_purchase_only: Boolean(c.first_purchase_only),
+        allowed_user_ids: userIds,
+        ...(allowed_users.length > 0 ? { allowed_users } : {}),
+        allowed_product_ids: productIds,
+        ...(allowed_products.length > 0 ? { allowed_products } : {}),
+      };
+    });
+  };
+
   router.get('/coupons', async (_req, res, next) => {
     try {
       const { data, error } = await supabase
@@ -277,61 +638,7 @@ export function createAdminPhaseRouter(deps: {
         .order('created_at', { ascending: false });
       if (error) throw error;
 
-      const coupons = data || [];
-      const userIdSet = new Set<string>();
-      const productIdSet = new Set<string>();
-      for (const c of coupons) {
-        const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids : [];
-        for (const uid of userIds) {
-          if (uid) userIdSet.add(String(uid));
-        }
-        const prodIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids : [];
-        for (const pid of prodIds) {
-          if (pid) productIdSet.add(String(pid));
-        }
-      }
-
-      const userMap = new Map<string, Record<string, unknown>>();
-      if (userIdSet.size > 0) {
-        const { data: usersData } = await supabase
-          .from('app_users')
-          .select('id, full_name, email, phone')
-          .in('id', Array.from(userIdSet));
-        for (const u of usersData || []) {
-          userMap.set(String(u.id), u);
-        }
-      }
-
-      const productMap = new Map<string, Record<string, unknown>>();
-      if (productIdSet.size > 0) {
-        const { data: productsData } = await supabase
-          .from('products')
-          .select('id, name_fa, brand, price, image_url')
-          .in('id', Array.from(productIdSet));
-        for (const p of productsData || []) {
-          productMap.set(String(p.id), p);
-        }
-      }
-
-      const hydrated = coupons.map((c) => {
-        const userIds = Array.isArray(c.allowed_user_ids) ? c.allowed_user_ids.map(String) : [];
-        const allowed_users = userIds
-          .map((uid) => userMap.get(uid))
-          .filter((u): u is Record<string, unknown> => Boolean(u));
-        const productIds = Array.isArray(c.allowed_product_ids) ? c.allowed_product_ids.map(String) : [];
-        const allowed_products = productIds
-          .map((pid) => productMap.get(pid))
-          .filter((p): p is Record<string, unknown> => Boolean(p));
-        return {
-          ...c,
-          first_purchase_only: Boolean(c.first_purchase_only),
-          allowed_user_ids: userIds,
-          ...(allowed_users.length > 0 ? { allowed_users } : {}),
-          allowed_product_ids: productIds,
-          ...(allowed_products.length > 0 ? { allowed_products } : {}),
-        };
-      });
-
+      const hydrated = await hydrateCouponRows(data || []);
       res.json({ coupons: hydrated });
     } catch (err) {
       next(err);
@@ -347,7 +654,14 @@ export function createAdminPhaseRouter(deps: {
         return;
       }
       const allowedUserIds = normalizeIdList(b.allowedUserIds ?? b.allowed_user_ids);
-      const allowedProductIds = normalizeIdList(b.allowedProductIds ?? b.allowed_product_ids);
+      const allowedProductIds = normalizeIdList(
+        b.allowedProductIds ??
+          b.allowed_product_ids ??
+          b.applicableProductIds ??
+          b.applicable_product_ids ??
+          b.productIds ??
+          b.product_ids
+      );
       const payload = {
         code,
         discount_type: b.discountType === 'fixed' ? 'fixed' : 'percent',
@@ -366,8 +680,9 @@ export function createAdminPhaseRouter(deps: {
       };
       const { data, error } = await supabase.from('coupons').insert(payload).select('*').single();
       if (error) throw error;
+      const [hydratedCoupon] = await hydrateCouponRows([data]);
       await logAction(req, 'coupon.create', 'coupon', code, payload);
-      res.status(201).json({ coupon: data });
+      res.status(201).json({ coupon: hydratedCoupon || data });
     } catch (err) {
       next(err);
     }
@@ -394,14 +709,22 @@ export function createAdminPhaseRouter(deps: {
       if (b.allowedUserIds !== undefined || b.allowed_user_ids !== undefined) {
         patch.allowed_user_ids = normalizeIdList(b.allowedUserIds ?? b.allowed_user_ids);
       }
-      if (b.allowedProductIds !== undefined || b.allowed_product_ids !== undefined) {
-        patch.allowed_product_ids = normalizeIdList(b.allowedProductIds ?? b.allowed_product_ids);
+      const rawAllowedProducts =
+        b.allowedProductIds ??
+        b.allowed_product_ids ??
+        b.applicableProductIds ??
+        b.applicable_product_ids ??
+        b.productIds ??
+        b.product_ids;
+      if (rawAllowedProducts !== undefined) {
+        patch.allowed_product_ids = normalizeIdList(rawAllowedProducts);
       }
 
       const { data, error } = await supabase.from('coupons').update(patch).eq('code', code).select('*').single();
       if (error) throw error;
+      const [hydratedCoupon] = await hydrateCouponRows([data]);
       await logAction(req, 'coupon.update', 'coupon', code, patch);
-      res.json({ coupon: data });
+      res.json({ coupon: hydratedCoupon || data });
     } catch (err) {
       next(err);
     }
@@ -1529,6 +1852,36 @@ export function createAdminPhaseRouter(deps: {
     try {
       const b = req.body || {};
       const orderCode = String(b.orderCode || `AMIR-M-${Date.now().toString().slice(-6)}`).trim();
+      const orderItems = Array.isArray(b.items) ? b.items : [];
+      const couponCode = b.couponCode ? String(b.couponCode).trim().toUpperCase() : null;
+
+      let resolvedCouponDiscount = Math.max(0, Number(b.couponDiscount || 0));
+      let resolvedTotalAmount = Math.max(0, Number(b.totalAmount || 0));
+
+      if (couponCode && b.couponDiscount === undefined) {
+        const evalRes = await evaluateStorefrontCoupon(supabase, {
+          code: couponCode,
+          userId: b.userId ? String(b.userId) : null,
+          items: orderItems,
+        });
+        if (!evalRes.valid) {
+          res.status(evalRes.status || 400).json({ error: evalRes.error });
+          return;
+        }
+        resolvedCouponDiscount = evalRes.discountAmount;
+        if (b.totalAmount === undefined) {
+          const itemsSellingTotal = orderItems.reduce(
+            (sum: number, it: any) =>
+              sum + Math.max(0, Number(it?.unitPrice ?? it?.price ?? 0)) * Math.max(1, Number(it?.qty ?? 1)),
+            0
+          );
+          resolvedTotalAmount = Math.max(
+            0,
+            itemsSellingTotal - resolvedCouponDiscount + Math.max(0, Number(b.shippingCost || 0))
+          );
+        }
+      }
+
       const payload = {
         order_code: orderCode,
         user_id: b.userId || null,
@@ -1538,20 +1891,20 @@ export function createAdminPhaseRouter(deps: {
         shipping_address: String(b.shippingAddress || '').trim(),
         postal_code: String(b.postalCode || '0000000000').trim(),
         delivery_slot: b.deliverySlot === 'standard' ? 'standard' : 'express',
-        coupon_code: b.couponCode || null,
+        coupon_code: couponCode,
         subtotal: Math.max(0, Number(b.subtotal || 0)),
         product_discount: Math.max(0, Number(b.productDiscount || 0)),
-        coupon_discount: Math.max(0, Number(b.couponDiscount || 0)),
+        coupon_discount: resolvedCouponDiscount,
         tax_amount: Math.max(0, Math.round(Number(b.taxAmount || 0))),
         shipping_cost: Math.max(0, Number(b.shippingCost || 0)),
-        total_amount: Math.max(0, Number(b.totalAmount || 0)),
+        total_amount: resolvedTotalAmount,
         status: String(b.status || 'paid'),
         payment_status: String(b.paymentStatus || (b.status === 'pending_payment' ? 'unpaid' : 'paid')),
         shaparak_ref: String(b.shaparakRef || ''),
         delivery_pin: String(b.deliveryPin || ''),
         imei_sample: String(b.imeiSample || ''),
         admin_note: b.adminNote ? String(b.adminNote) : null,
-        items: Array.isArray(b.items) ? b.items : [],
+        items: orderItems,
         created_at: b.createdAt || new Date().toISOString(),
       };
       if (payload.customer_name.length < 2 || !payload.customer_phone) {
