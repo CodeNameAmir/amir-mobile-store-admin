@@ -1205,7 +1205,130 @@ export function createAdminPhaseRouter(deps: {
   // =========================================================================
   // 5. SUPPORT TICKETS, REVIEWS, PRODUCT Q&A, NEWSLETTER
   // =========================================================================
-  router.get('/tickets', async (req, res, next) => {
+  const dispatchTicketEmailsIfEnabled = async (opts: {
+    previousTicket: Record<string, any>;
+    updatedTicket: Record<string, any>;
+    statusChanged: boolean;
+    replyChanged: boolean;
+    forceReplyDispatch?: boolean;
+  }): Promise<{ statusChangedDispatched: boolean; replyDispatched: boolean }> => {
+    const emailTo = String(opts.updatedTicket.email || '').trim();
+    if (!emailTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTo)) {
+      return { statusChangedDispatched: false, replyDispatched: false };
+    }
+
+    const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+    if (!resendKey) {
+      return { statusChangedDispatched: false, replyDispatched: false };
+    }
+
+    let emailSettings: Record<string, any> = {};
+    let storeName = 'فروشگاه موبایل امیر';
+    try {
+      const { data: settingsRows } = await supabase
+        .from('store_settings')
+        .select('key, value')
+        .in('key', ['general_settings', 'admin_notification_settings']);
+      for (const row of settingsRows || []) {
+        if (row.key === 'general_settings' && row.value?.identity?.storeName) {
+          storeName = String(row.value.identity.storeName);
+        }
+        if (row.key === 'admin_notification_settings') {
+          emailSettings = row.value?.notifications?.email || row.value?.email || {};
+        }
+      }
+    } catch {
+      // Proceed with safe defaults if settings lookup fails
+    }
+
+    if (emailSettings.enabled === false) {
+      return { statusChangedDispatched: false, replyDispatched: false };
+    }
+
+    const fromEmail = String(
+      emailSettings.fromEmail ||
+        process.env.EMAIL_FROM ||
+        process.env.RESEND_FROM ||
+        'noreply@codenameamir.ir'
+    ).trim();
+    const senderName = String(emailSettings.senderName || storeName).trim();
+    const fromHeader = senderName ? `${senderName} <${fromEmail}>` : fromEmail;
+    const replyTo = String(emailSettings.replyToEmail || '').trim() || undefined;
+    const signature = String(emailSettings.footerSignature || `با احترام، ${storeName}`).trim();
+    const ticketCode = String(opts.updatedTicket.ticket_code || opts.updatedTicket.id);
+
+    const statusLabels: Record<string, string> = {
+      open: 'باز / در انتظار بررسی',
+      in_progress: 'در حال بررسی کارشناس',
+      resolved: 'پاسخ‌داده‌شده / بسته‌شده',
+    };
+
+    const sendResendEmail = async (subject: string, html: string): Promise<boolean> => {
+      try {
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromHeader,
+            to: [emailTo],
+            ...(replyTo ? { reply_to: replyTo } : {}),
+            subject,
+            html,
+          }),
+        });
+        return resp.ok;
+      } catch {
+        return false;
+      }
+    };
+
+    let statusChangedDispatched = false;
+    let replyDispatched = false;
+
+    const shouldSendReply =
+      (opts.replyChanged || opts.forceReplyDispatch) &&
+      Boolean(String(opts.updatedTicket.admin_reply || '').trim()) &&
+      emailSettings.sendOnTicketReply !== false;
+
+    const shouldSendStatus =
+      opts.statusChanged && emailSettings.sendOnTicketStatusChanged !== false;
+
+    if (shouldSendReply) {
+      const statusText = statusLabels[String(opts.updatedTicket.status || 'open')] || 'به‌روزرسانی‌شده';
+      const replyHtml = `<div dir="rtl" style="font-family:tahoma,sans-serif;line-height:1.8">
+        <p>${String(opts.updatedTicket.full_name || 'کاربر')} گرامی،</p>
+        <p>پاسخ کارشناس برای تیکت <strong>#${ticketCode}</strong> ثبت شد (وضعیت فعلی: <strong>${statusText}</strong>):</p>
+        <blockquote style="background:#f6f6f7;padding:12px;border-radius:8px">${String(opts.updatedTicket.admin_reply)}</blockquote>
+        <p style="color:#52565e;font-size:12px">${signature}</p>
+      </div>`;
+      replyDispatched = await sendResendEmail(
+        `پاسخ کارشناس به تیکت #${ticketCode} — ${storeName}`,
+        replyHtml
+      );
+    }
+
+    if (shouldSendStatus && (!shouldSendReply || !replyDispatched)) {
+      const statusText = statusLabels[String(opts.updatedTicket.status || 'open')] || 'به‌روزرسانی‌شده';
+      const statusHtml = `<div dir="rtl" style="font-family:tahoma,sans-serif;line-height:1.8">
+        <p>${String(opts.updatedTicket.full_name || 'کاربر')} گرامی،</p>
+        <p>وضعیت تیکت پشتیبانی <strong>#${ticketCode}</strong> به «<strong>${statusText}</strong>» تغییر یافت.</p>
+        <p style="color:#52565e;font-size:12px">${signature}</p>
+      </div>`;
+      statusChangedDispatched = await sendResendEmail(
+        `تغییر وضعیت تیکت #${ticketCode} — ${storeName}`,
+        statusHtml
+      );
+    } else if (shouldSendStatus && replyDispatched) {
+      statusChangedDispatched = true;
+    }
+
+    return { statusChangedDispatched, replyDispatched };
+  };
+
+  const listTicketsHandler = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const search = String(req.query.search || '').trim().toLowerCase();
       const status = String(req.query.status || '').trim();
@@ -1220,7 +1343,7 @@ export function createAdminPhaseRouter(deps: {
       let items = data || [];
       if (search) {
         items = items.filter((t) =>
-          `${t.ticket_code} ${t.full_name} ${t.phone} ${t.order_code || ''} ${t.message}`
+          `${t.ticket_code} ${t.full_name} ${t.phone} ${t.email || ''} ${t.order_code || ''} ${t.message}`
             .toLowerCase()
             .includes(search)
         );
@@ -1236,12 +1359,47 @@ export function createAdminPhaseRouter(deps: {
     } catch (err) {
       next(err);
     }
-  });
+  };
+  router.get('/tickets', listTicketsHandler);
+  router.get('/support-tickets', listTicketsHandler);
+
+  const getTicketHandler = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const { data, error } = await supabase
+        .from('support_tickets')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        res.status(404).json({ error: 'تیکت مورد نظر یافت نشد.' });
+        return;
+      }
+      res.json({ ticket: data });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.get('/tickets/:id', getTicketHandler);
+  router.get('/support-tickets/:id', getTicketHandler);
 
   const updateTicketHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const id = String(req.params.id || '');
+      const id = String(req.params.id || '').trim();
       const b = req.body || {};
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('support_tickets')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!existing) {
+        res.status(404).json({ error: 'تیکت مورد نظر یافت نشد.' });
+        return;
+      }
+
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (b.status !== undefined) patch.status = b.status;
       if (b.priority !== undefined) patch.priority = b.priority;
@@ -1257,14 +1415,89 @@ export function createAdminPhaseRouter(deps: {
         .select('*')
         .single();
       if (error) throw error;
-      await logAction(req, 'ticket.update', 'support_ticket', id, patch);
-      res.json({ ticket: data });
+
+      const statusChanged = b.status !== undefined && String(b.status) !== String(existing.status || '');
+      const replyChanged =
+        b.adminReply !== undefined &&
+        Boolean(String(b.adminReply || '').trim()) &&
+        String(b.adminReply || '').trim() !== String(existing.admin_reply || '').trim();
+
+      const notifications = await dispatchTicketEmailsIfEnabled({
+        previousTicket: existing,
+        updatedTicket: data,
+        statusChanged,
+        replyChanged,
+      });
+
+      await logAction(req, 'ticket.update', 'support_ticket', id, { ...patch, notifications });
+      res.json({ ticket: data, notifications });
     } catch (err) {
       next(err);
     }
   };
   router.patch('/tickets/:id', updateTicketHandler);
   router.put('/tickets/:id', updateTicketHandler);
+  router.patch('/support-tickets/:id', updateTicketHandler);
+  router.put('/support-tickets/:id', updateTicketHandler);
+
+  const replyTicketHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const adminReply = String(req.body?.adminReply || '').trim();
+      const nextStatus = req.body?.status ? String(req.body.status).trim() : undefined;
+      if (!adminReply) {
+        res.status(400).json({ error: 'متن پاسخ کارشناس نمی‌تواند خالی باشد.' });
+        return;
+      }
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('support_tickets')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!existing) {
+        res.status(404).json({ error: 'تیکت مورد نظر یافت نشد.' });
+        return;
+      }
+
+      const patch: Record<string, unknown> = {
+        admin_reply: adminReply,
+        updated_at: new Date().toISOString(),
+      };
+      if (nextStatus && ['open', 'in_progress', 'resolved'].includes(nextStatus)) {
+        patch.status = nextStatus;
+      }
+
+      const { data, error } = await supabase
+        .from('support_tickets')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw error;
+
+      const statusChanged =
+        Boolean(patch.status) && String(patch.status) !== String(existing.status || '');
+      const notifications = await dispatchTicketEmailsIfEnabled({
+        previousTicket: existing,
+        updatedTicket: data,
+        statusChanged,
+        replyChanged: true,
+        forceReplyDispatch: true,
+      });
+
+      await logAction(req, 'ticket.reply', 'support_ticket', id, {
+        status: data.status,
+        notifications,
+      });
+      res.json({ ticket: data, notifications });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.post('/tickets/:id/reply', replyTicketHandler);
+  router.post('/support-tickets/:id/reply', replyTicketHandler);
 
   router.get('/reviews', async (req, res, next) => {
     try {
@@ -2151,6 +2384,156 @@ export function createAdminPhaseRouter(deps: {
     }
   };
 
+  router.get('/customers', async (req, res, next) => {
+    try {
+      const search = String(req.query.search || '').trim().toLowerCase();
+      const roleFilter = String(req.query.role || '').trim();
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 15));
+
+      let usersQuery = supabase
+        .from('app_users')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (roleFilter === 'admin' || roleFilter === 'customer') {
+        usersQuery = usersQuery.eq('role', roleFilter);
+      }
+
+      const [{ data: users, error: usersErr }, { data: links }, { data: roles }, { data: orders }] =
+        await Promise.all([
+          usersQuery,
+          supabase.from('auth_user_roles').select('user_id, role_id'),
+          supabase.from('auth_roles').select('*'),
+          supabase
+            .from('orders')
+            .select('user_id, customer_phone, total_amount, status'),
+        ]);
+      if (usersErr) throw usersErr;
+
+      const roleById = new Map<string, Record<string, unknown>>(
+        (roles || []).map((r) => [String(r.id), r])
+      );
+      const userRolesMap = new Map<string, Record<string, unknown>[]>();
+      for (const link of links || []) {
+        const uid = String(link.user_id || '');
+        const r = roleById.get(String(link.role_id || ''));
+        if (uid && r) {
+          const list = userRolesMap.get(uid) || [];
+          list.push(r);
+          userRolesMap.set(uid, list);
+        }
+      }
+
+      let rows = (users || []).map((u) => {
+        const uid = String(u.id);
+        const tail = String(u.phone || '').replace(/\D/g, '').slice(-10);
+        const userOrders = (orders || []).filter(
+          (o) =>
+            String(o.user_id || '') === uid ||
+            (tail.length >= 10 && String(o.customer_phone || '').replace(/\D/g, '').endsWith(tail))
+        );
+        const totalSpent = userOrders
+          .filter((o) => !['cancelled', 'expired', 'returned'].includes(String(o.status || '')))
+          .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
+        return {
+          ...u,
+          roles: userRolesMap.get(uid) || [],
+          orders_count: userOrders.length,
+          total_spent: totalSpent,
+        };
+      });
+
+      if (search) {
+        rows = rows.filter((u) =>
+          `${u.full_name || ''} ${u.email || ''} ${u.phone || ''}`
+            .toLowerCase()
+            .includes(search)
+        );
+      }
+
+      const total = rows.length;
+      res.json({
+        items: rows.slice((page - 1) * pageSize, page * pageSize),
+        total,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const updateCustomerRoleHandler = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const customerId = decodeURIComponent(String(req.params.id || '')).trim();
+      const nextRole = String(req.body?.role || '').trim();
+      if (nextRole !== 'admin' && nextRole !== 'customer') {
+        res.status(400).json({ error: 'نقش انتخاب‌شده معتبر نیست.' });
+        return;
+      }
+
+      if (req.authUser?.id && req.authUser.id === customerId && nextRole === 'customer') {
+        res.status(400).json({ error: 'امکان تنزل سطح دسترسی حساب کاربری خودتان وجود ندارد.' });
+        return;
+      }
+
+      const { data: currentUser, error: fetchErr } = await supabase
+        .from('app_users')
+        .select('*')
+        .eq('id', customerId)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!currentUser) {
+        res.status(404).json({ error: 'حساب کاربر یافت نشد.' });
+        return;
+      }
+
+      if (currentUser.role === 'admin' && nextRole === 'customer') {
+        const { count: adminCount } = await supabase
+          .from('app_users')
+          .select('id', { count: 'exact', head: true })
+          .eq('role', 'admin');
+        if ((adminCount ?? 0) <= 1) {
+          res.status(400).json({ error: 'امکان تنزل آخرین مدیر سیستم وجود ندارد.' });
+          return;
+        }
+      }
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('app_users')
+        .update({ role: nextRole, updated_at: new Date().toISOString() })
+        .eq('id', customerId)
+        .select('*')
+        .single();
+      if (updateErr) throw updateErr;
+
+      if (nextRole === 'customer') {
+        await supabase.from('auth_user_roles').delete().eq('user_id', customerId);
+      }
+
+      const roles = nextRole === 'customer' ? [] : await loadCustomerAssignedRoles(customerId);
+      await logAction(req, 'customer.role_update', 'user', customerId, {
+        previousRole: currentUser.role,
+        nextRole,
+      });
+
+      res.json({ customer: { ...updated, roles } });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.patch('/customers/:id/role', updateCustomerRoleHandler);
+  router.put('/customers/:id/role', updateCustomerRoleHandler);
+  router.post('/customers/:id/role', updateCustomerRoleHandler);
+  router.patch('/users/:id/role', updateCustomerRoleHandler);
+  router.put('/users/:id/role', updateCustomerRoleHandler);
+
   const assignCustomerRolesHandler = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -2185,6 +2568,12 @@ export function createAdminPhaseRouter(deps: {
         resolvedRoles = (allRoles || []).filter(
           (r) => tokens.includes(String(r.id)) || tokens.includes(String(r.name))
         );
+        if (resolvedRoles.length === 0) {
+          res.status(400).json({
+            error: 'هیچ‌یک از نقش‌های انتخاب‌شده در جدول نقش‌های دسترسی (auth_roles) یافت نشد.',
+          });
+          return;
+        }
       }
 
       const { error: delErr } = await supabase
@@ -2204,13 +2593,27 @@ export function createAdminPhaseRouter(deps: {
         if (insErr) throw insErr;
       }
 
+      let effectiveUserRow = userRow;
+      if (resolvedRoles.length > 0 && userRow.role !== 'admin') {
+        const { data: promotedUser, error: promoteErr } = await supabase
+          .from('app_users')
+          .update({ role: 'admin', updated_at: new Date().toISOString() })
+          .eq('id', customerId)
+          .select('*')
+          .single();
+        if (promoteErr) throw promoteErr;
+        if (promotedUser) effectiveUserRow = promotedUser;
+      }
+
+      const persistedRoles = await loadCustomerAssignedRoles(customerId);
       await logAction(req, 'rbac.role_assign', 'user', customerId, {
-        roleIds: resolvedRoles.map((r) => r.id),
+        roleIds: persistedRoles.map((r) => r.id),
+        syncedPrimaryRole: effectiveUserRow.role,
       });
 
       res.json({
-        customer: { ...userRow, roles: resolvedRoles },
-        roles: resolvedRoles,
+        customer: { ...effectiveUserRow, roles: persistedRoles },
+        roles: persistedRoles,
       });
     } catch (err) {
       next(err);
@@ -3263,9 +3666,9 @@ export function createAdminPhaseRouter(deps: {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
   };
 
-  const buildProviderStatus = () => {
+  const buildProviderStatus = (emailSettings?: Record<string, any>) => {
     const resendKey = String(process.env.RESEND_API_KEY || '').trim();
-    const fromAddress = String(
+    const envFromAddress = String(
       process.env.EMAIL_FROM ||
         process.env.RESEND_FROM ||
         process.env.RESEND_FROM_EMAIL ||
@@ -3273,6 +3676,8 @@ export function createAdminPhaseRouter(deps: {
         process.env.SMTP_FROM ||
         'noreply@codenameamir.ir'
     ).trim();
+    const configuredFrom = String(emailSettings?.fromEmail || '').trim();
+    const fromAddress = configuredFrom || envFromAddress;
     const usingTestSender =
       !resendKey ||
       fromAddress.toLowerCase().includes('onboarding@resend.dev') ||
@@ -3461,6 +3866,9 @@ export function createAdminPhaseRouter(deps: {
           sendOnPaymentResult: true,
           sendOnStatusChanged: true,
           sendOnWelcome: true,
+          sendOnTicketCreated: true,
+          sendOnTicketStatusChanged: true,
+          sendOnTicketReply: true,
           footerSignature: 'با احترام، تیم پشتیبانی فروشگاه موبایل امیر',
         },
       },
@@ -3696,7 +4104,7 @@ export function createAdminPhaseRouter(deps: {
   router.get('/settings', async (_req, res, next) => {
     try {
       const settings = await loadFullStoreSettings();
-      res.json({ settings, providerStatus: buildProviderStatus() });
+      res.json({ settings, providerStatus: buildProviderStatus(settings.notifications?.email) });
     } catch (err) {
       next(err);
     }
@@ -3747,7 +4155,7 @@ export function createAdminPhaseRouter(deps: {
         freeShippingThreshold: saved.freeShippingThreshold,
       });
 
-      res.json({ settings: saved, providerStatus: buildProviderStatus() });
+      res.json({ settings: saved, providerStatus: buildProviderStatus(saved.notifications?.email) });
     } catch (err) {
       next(err);
     }
@@ -3760,7 +4168,7 @@ export function createAdminPhaseRouter(deps: {
       const defaults = buildDefaultGeneralStoreSettings();
       const saved = await persistFullStoreSettings(defaults);
       await logAction(req, 'store_settings.reset', 'store_settings', 'general_settings');
-      res.json({ settings: saved, providerStatus: buildProviderStatus() });
+      res.json({ settings: saved, providerStatus: buildProviderStatus(saved.notifications?.email) });
     } catch (err) {
       next(err);
     }

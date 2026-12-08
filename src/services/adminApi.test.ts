@@ -1431,6 +1431,174 @@ test('adminApi Section 26 General Store Settings, Reset, and Promotional Banners
   }
 });
 
+test('adminApi.updateCustomerRole and assignCustomerRoles verify DB persistence and support route fallbacks', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+
+    // Simulate missing PATCH /customers/:id/role -> fallback to PUT /customers/:id/role
+    if (pathname === '/api/admin/customers/u-1/role' && method === 'PATCH') {
+      return new Response(
+        JSON.stringify({ error: 'مسیر API درخواست‌شده در سرور یافت نشد.' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/customers/u-1/role' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-1',
+            email: 'user@example.com',
+            full_name: 'کاربر آزمایشی',
+            role: 'admin',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // RBAC assignment succeeds with persisted roles
+    if (pathname === '/api/admin/customers/u-1/roles' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-1',
+            email: 'user@example.com',
+            full_name: 'کاربر آزمایشی',
+            role: 'admin',
+            roles: [{ id: 'r-admin', name: 'super_admin', title_fa: 'مدیر ارشد سامانه' }],
+          },
+          roles: [{ id: 'r-admin', name: 'super_admin', title_fa: 'مدیر ارشد سامانه' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // RBAC assignment fails to persist in DB (returns 200 empty roles)
+    if (pathname === '/api/admin/customers/u-2/roles' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: { id: 'u-2', email: 'u2@example.com', full_name: 'کاربر ۲', role: 'customer', roles: [] },
+          roles: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const promoted = await adminApi.updateCustomerRole('u-1', 'admin');
+    assert.equal(promoted.customer.role, 'admin');
+
+    const assigned = await adminApi.assignCustomerRoles('u-1', ['r-admin']);
+    assert.equal(assigned.roles?.length, 1);
+    assert.equal(assigned.customer?.role, 'admin');
+
+    await assert.rejects(
+      () => adminApi.assignCustomerRoles('u-2', ['r-admin']),
+      (err: unknown) => err instanceof ApiError && err.status === 422
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+test('adminApi.getTicket, updateTicket, and replyToTicket handle ticket email notifications', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+
+    if (pathname === '/api/admin/tickets/t-9' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          ticket: {
+            id: 't-9',
+            ticket_code: 'TKT-900',
+            full_name: 'سارا احمدی',
+            email: 'sara@example.com',
+            phone: '09120001122',
+            status: 'open',
+            message: 'نیاز به پیگیری دارم',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/tickets/t-9' && method === 'PATCH') {
+      return new Response(
+        JSON.stringify({
+          ticket: {
+            id: 't-9',
+            ticket_code: 'TKT-900',
+            email: 'sara@example.com',
+            status: 'in_progress',
+          },
+          notifications: {
+            statusChangedDispatched: true,
+            replyDispatched: false,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathname === '/api/admin/tickets/t-9/reply' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          ticket: {
+            id: 't-9',
+            ticket_code: 'TKT-900',
+            email: 'sara@example.com',
+            status: 'resolved',
+            admin_reply: 'بسته ارسال شد.',
+          },
+          notifications: {
+            statusChangedDispatched: true,
+            replyDispatched: true,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const detail = await adminApi.getTicket('t-9');
+    assert.equal(detail.ticket.email, 'sara@example.com');
+
+    const updated = await adminApi.updateTicket('t-9', { status: 'in_progress' });
+    assert.equal(updated.ticket.status, 'in_progress');
+    assert.equal(updated.notifications.statusChangedDispatched, true);
+    assert.equal(updated.notifications.replyDispatched, false);
+
+    const replied = await adminApi.replyToTicket('t-9', {
+      adminReply: 'بسته ارسال شد.',
+      status: 'resolved',
+    });
+    assert.equal(replied.ticket.status, 'resolved');
+    assert.equal(replied.ticket.adminReply, 'بسته ارسال شد.');
+    assert.equal(replied.notifications.replyDispatched, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+
 
 
 

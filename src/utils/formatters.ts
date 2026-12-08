@@ -279,9 +279,9 @@ export const IMEI_STATUS_TONES: Record<
 };
 
 export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
-  open: 'باز / در انتظار پاسخ',
-  in_progress: 'در حال بررسی',
-  resolved: 'بسته و حل‌شده',
+  open: 'باز / در انتظار بررسی',
+  in_progress: 'در حال بررسی کارشناس',
+  resolved: 'پاسخ‌داده‌شده / بسته‌شده',
 };
 
 export const TICKET_STATUS_TONES: Record<
@@ -353,6 +353,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'stock_notification.notify': 'ارسال اطلاع‌رسانی موجود شدن محصول',
   'stock_notification.delete': 'حذف درخواست اطلاع‌رسانی موجودی',
   'ticket.update': 'پاسخ یا تغییر وضعیت تیکت پشتیبانی',
+  'ticket.reply': 'ارسال پاسخ کارشناس و ایمیل تیکت',
   'review.update': 'تایید یا ویرایش دیدگاه محصول',
   'review.delete': 'حذف دیدگاه محصول',
   'newsletter.delete': 'حذف مشترک خبرنامه',

@@ -82,6 +82,7 @@ import type {
   SupportTicket,
   TechnicalAttribute,
   TechnicalAttributeInput,
+  TicketNotificationDispatchSummary,
   TicketPriority,
   TicketStatus,
   UserRole,
@@ -148,6 +149,7 @@ import {
   parseGeneralStoreSettingsResponse,
   parseListWithTotal,
   parsePaginatedResponse,
+  parseTicketMutationResponse,
 } from './adminParsers';
 
 export interface AuthMeResponse {
@@ -1276,23 +1278,40 @@ export const adminApi = {
     id: string,
     role: UserRole
   ): Promise<{ customer: AdminCustomerSummary }> {
-    const raw = await requestJson<unknown>(
-      `/api/admin/customers/${encodeURIComponent(id)}/role`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ role }),
-      }
-    );
+    const encoded = encodeURIComponent(id);
+    const body = JSON.stringify({ role });
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/customers/${encoded}/role`, method: 'PATCH', body },
+      { path: `/api/admin/customers/${encoded}/role`, method: 'PUT', body },
+      { path: `/api/admin/customers/${encoded}/role`, method: 'POST', body },
+      { path: `/api/admin/users/${encoded}/role`, method: 'PATCH', body },
+      { path: `/api/admin/users/${encoded}/role`, method: 'PUT', body },
+      { path: `/api/admin/customers/${encoded}`, method: 'PATCH', body },
+    ]);
     invalidateCachePrefix('customers:');
     invalidateCachePrefix('audit-logs:');
-    return {
-      customer: parseEntityWrapper(
+
+    let customer: AdminCustomerSummary;
+    try {
+      customer = parseEntityWrapper(
         raw,
         ['customer', 'user', 'data'],
         normalizeCustomerSummary,
         'پاسخ سرور پس از تغییر نقش کاربر معتبر نیست.'
-      ),
-    };
+      );
+    } catch (err) {
+      if (isMinimalAck(raw)) {
+        const refreshed = await this.getCustomer(id);
+        customer = refreshed.customer;
+      } else {
+        throw err;
+      }
+    }
+
+    if (customer.role !== role) {
+      throw new ApiError('تغییر نقش کاربر در پایگاه‌داده ثبت نشد.', 422);
+    }
+    return { customer };
   },
 
   async listRoles(): Promise<{ roles: RbacRole[] }> {
@@ -1339,13 +1358,37 @@ export const adminApi = {
     ]);
     invalidateCachePrefix('customers:');
     invalidateCachePrefix('audit-logs:');
-    const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-    const rolesRaw = Array.isArray(obj.roles)
+
+    const obj =
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    let rolesRaw = Array.isArray(obj.roles)
       ? obj.roles.map((r, i) => normalizeRbacRole(r, i))
       : undefined;
     const customerCandidate = obj.customer ?? obj.user;
-    const customerRaw = customerCandidate ? normalizeCustomerSummary(customerCandidate) : undefined;
-    return { customer: customerRaw, roles: rolesRaw };
+    let customerRaw = customerCandidate ? normalizeCustomerSummary(customerCandidate) : undefined;
+
+    if (!customerRaw || !rolesRaw) {
+      try {
+        const refreshed = await this.getCustomer(customerId);
+        if (!customerRaw) customerRaw = refreshed.customer;
+        if (!rolesRaw) rolesRaw = refreshed.customer.roles ?? [];
+      } catch {
+        // Keep available response data if detail re-fetch fails
+      }
+    }
+
+    const effectiveRoles = rolesRaw ?? customerRaw?.roles ?? [];
+    if (roleIds.length > 0 && effectiveRoles.length === 0) {
+      throw new ApiError(
+        'نقش‌های انتخاب‌شده در پایگاه‌داده ثبت نشدند. لطفاً وضعیت جدول‌های نقش دسترسی و مسیر سرور را بررسی کنید.',
+        422
+      );
+    }
+
+    return {
+      customer: customerRaw ? { ...customerRaw, roles: effectiveRoles } : undefined,
+      roles: effectiveRoles,
+    };
   },
 
   async updateCustomerStatus(
@@ -1548,6 +1591,22 @@ export const adminApi = {
     );
   },
 
+  async getTicket(id: string): Promise<{ ticket: SupportTicket }> {
+    const encoded = encodeURIComponent(id);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/tickets/${encoded}`, method: 'GET' },
+      { path: `/api/admin/support-tickets/${encoded}`, method: 'GET' },
+    ]);
+    return {
+      ticket: parseEntityWrapper(
+        raw,
+        ['ticket', 'data'],
+        normalizeSupportTicket,
+        'پاسخ سرور برای جزئیات تیکت معتبر نیست.'
+      ),
+    };
+  },
+
   async updateTicket(
     id: string,
     payload: {
@@ -1558,7 +1617,7 @@ export const adminApi = {
       slaDueAt?: string | null;
       adminReply?: string | null;
     }
-  ): Promise<{ ticket: SupportTicket }> {
+  ): Promise<{ ticket: SupportTicket; notifications: TicketNotificationDispatchSummary }> {
     const encoded = encodeURIComponent(id);
     const body = JSON.stringify(payload);
     const raw = await requestWithRouteFallbacks<unknown>([
@@ -1568,14 +1627,22 @@ export const adminApi = {
     ]);
     invalidateCachePrefix('tickets:');
     invalidateCachePrefix('audit-logs:');
-    return {
-      ticket: parseEntityWrapper(
-        raw,
-        ['ticket', 'data'],
-        normalizeSupportTicket,
-        'پاسخ سرور پس از به‌روزرسانی تیکت معتبر نیست.'
-      ),
-    };
+    return parseTicketMutationResponse(raw);
+  },
+
+  async replyToTicket(
+    id: string,
+    payload: { adminReply: string; status?: TicketStatus }
+  ): Promise<{ ticket: SupportTicket; notifications: TicketNotificationDispatchSummary }> {
+    const encoded = encodeURIComponent(id);
+    const body = JSON.stringify(payload);
+    const raw = await requestWithRouteFallbacks<unknown>([
+      { path: `/api/admin/tickets/${encoded}/reply`, method: 'POST', body },
+      { path: `/api/admin/support-tickets/${encoded}/reply`, method: 'POST', body },
+    ]);
+    invalidateCachePrefix('tickets:');
+    invalidateCachePrefix('audit-logs:');
+    return parseTicketMutationResponse(raw);
   },
 
   // Product Reviews (public.product_reviews)

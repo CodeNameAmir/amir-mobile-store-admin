@@ -252,7 +252,11 @@ export function CustomersPage() {
       pushToast({
         tone: 'error',
         title: 'خطا در تغییر نقش کاربر',
-        description: err instanceof ApiError ? err.message : 'تغییر نقش انجام نشد.',
+        description: isEndpointUnsupportedError(err)
+          ? 'مسیر PATCH /api/admin/customers/:id/role هنوز در سرور بک‌اند ثبت نشده است. لطفاً مسیرهای مدیریت ادمین را در سرور به‌روزرسانی کنید.'
+          : err instanceof ApiError
+            ? err.message
+            : 'تغییر نقش انجام نشد.',
       });
     } finally {
       setUpdatingRole(false);
@@ -304,25 +308,30 @@ export function CustomersPage() {
 
   const handleAssignRbacRoles = async (customerId: string, roleIds: string[]) => {
     const res = await adminApi.assignCustomerRoles(customerId, roleIds);
-    if (res.customer) {
-      setItems((prev) => prev.map((c) => (c.id === customerId ? res.customer! : c)));
-      setCustomerDetail((prev) =>
-        prev && prev.id === customerId
+    const updatedCustomer = res.customer ?? (await adminApi.getCustomer(customerId)).customer;
+    const nextRoles = res.roles ?? updatedCustomer.roles ?? [];
+
+    setItems((prev) =>
+      prev.map((c) =>
+        c.id === customerId
           ? {
-              ...prev,
-              roles: res.customer?.roles ?? res.roles ?? prev.roles,
+              ...c,
+              role: updatedCustomer.role,
+              roles: nextRoles,
             }
-          : prev
-      );
-    } else {
-      const refreshed = await adminApi.getCustomer(customerId).catch(() => null);
-      if (refreshed) {
-        setCustomerDetail(refreshed.customer);
-        setItems((prev) =>
-          prev.map((c) => (c.id === customerId ? { ...c, roles: refreshed.customer.roles } : c))
-        );
-      }
-    }
+          : c
+      )
+    );
+    setCustomerDetail((prev) =>
+      prev && prev.id === customerId
+        ? {
+            ...prev,
+            role: updatedCustomer.role,
+            roles: nextRoles,
+          }
+        : prev
+    );
+
     pushToast({
       tone: 'success',
       title: 'نقش‌های RBAC کاربر ذخیره شد',

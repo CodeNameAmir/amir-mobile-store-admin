@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock, Mail, Send } from 'lucide-react';
 import type { SupportTicket, TicketPriority, TicketStatus } from '../../types/admin';
 import {
   formatPersianDateTime,
@@ -22,10 +22,16 @@ export interface TicketUpdatePayload {
   adminReply: string;
 }
 
+export interface TicketDirectReplyPayload {
+  adminReply: string;
+  status?: TicketStatus;
+}
+
 interface TicketDetailDrawerProps {
   ticket: SupportTicket | null;
   onClose: () => void;
   onSave: (id: string, payload: TicketUpdatePayload) => Promise<void>;
+  onSendReply?: (id: string, payload: TicketDirectReplyPayload) => Promise<void>;
 }
 
 const STATUS_OPTIONS: TicketStatus[] = ['open', 'in_progress', 'resolved'];
@@ -50,6 +56,7 @@ export function TicketDetailDrawer({
   ticket,
   onClose,
   onSave,
+  onSendReply,
 }: TicketDetailDrawerProps) {
   const [status, setStatus] = useState<TicketStatus>('open');
   const [priority, setPriority] = useState<TicketPriority>('normal');
@@ -57,6 +64,7 @@ export function TicketDetailDrawer({
   const [internalNote, setInternalNote] = useState('');
   const [adminReply, setAdminReply] = useState('');
   const [saving, setSaving] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
 
   useEffect(() => {
     if (!ticket) return;
@@ -85,7 +93,22 @@ export function TicketDetailDrawer({
     }
   };
 
+  const handleDirectReply = async () => {
+    if (!ticket || !onSendReply || !adminReply.trim()) return;
+    setSendingReply(true);
+    try {
+      await onSendReply(ticket.id, {
+        adminReply: adminReply.trim(),
+        status,
+      });
+      onClose();
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
   const overdue = ticket ? isTicketSlaOverdue(ticket) : false;
+  const busy = saving || sendingReply;
 
   return (
     <Drawer
@@ -97,11 +120,29 @@ export function TicketDetailDrawer({
       footer={
         ticket && (
           <>
-            <Button variant="outline" onClick={onClose} disabled={saving}>
+            <Button variant="outline" onClick={onClose} disabled={busy}>
               بستن
             </Button>
-            <Button type="submit" form="ticket-reply-form" variant="primary" loading={saving}>
-              ثبت پاسخ و تغییر وضعیت
+            {onSendReply && (
+              <Button
+                type="button"
+                variant="secondary"
+                loading={sendingReply}
+                disabled={saving || !adminReply.trim()}
+                onClick={() => void handleDirectReply()}
+                icon={<Send className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                ارسال پاسخ کارشناس
+              </Button>
+            )}
+            <Button
+              type="submit"
+              form="ticket-reply-form"
+              variant="primary"
+              loading={saving}
+              disabled={sendingReply}
+            >
+              ذخیره تغییرات و وضعیت
             </Button>
           </>
         )
@@ -143,6 +184,14 @@ export function TicketDetailDrawer({
                 {ticket.phone ? toPersianDigits(ticket.phone) : '—'}
               </dd>
             </div>
+            {ticket.email && (
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-[#52565e]">ایمیل کاربر</dt>
+                <dd className="font-mono font-medium text-[#111315]" dir="ltr">
+                  {ticket.email}
+                </dd>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-4 px-4 py-2.5">
               <dt className="text-[#52565e]">کد سفارش مرتبط</dt>
               <dd className="font-mono font-medium text-[#0f49bd]" dir="ltr">
@@ -152,7 +201,11 @@ export function TicketDetailDrawer({
             {ticket.slaDueAt && (
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-[#52565e]">مهلت پاسخگویی (SLA)</dt>
-                <dd className={`font-medium tabular-nums-fa ${overdue ? 'text-[#b42318]' : 'text-[#111315]'}`}>
+                <dd
+                  className={`font-medium tabular-nums-fa ${
+                    overdue ? 'text-[#b42318]' : 'text-[#111315]'
+                  }`}
+                >
                   {formatPersianDateTime(ticket.slaDueAt)}
                 </dd>
               </div>
@@ -171,6 +224,23 @@ export function TicketDetailDrawer({
             onSubmit={handleSubmit}
             className="p-4 rounded-xl bg-[#f6f6f7] border border-black/[0.08] space-y-4"
           >
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-black/[0.06] text-[11px] text-[#52565e]">
+              <Mail className="h-3.5 w-3.5 text-[#52565e] shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+              {ticket.email ? (
+                <span>
+                  با تغییر وضعیت یا ارسال پاسخ کارشناس، در صورت فعال بودن در تنظیمات ایمیل، اعلان به{' '}
+                  <span className="font-mono text-[#111315]" dir="ltr">
+                    {ticket.email}
+                  </span>{' '}
+                  ارسال می‌شود.
+                </span>
+              ) : (
+                <span>
+                  برای این تیکت نشانی ایمیل ثبت نشده است؛ پاسخ کارشناس تنها در پنل کاربری قابل مشاهده خواهد بود.
+                </span>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="ticket-status" className="block font-medium text-[#111315] mb-1.5">
@@ -226,7 +296,7 @@ export function TicketDetailDrawer({
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label htmlFor="ticket-reply" className="font-medium text-[#111315]">
-                  پاسخ قابل مشاهده برای مشتری
+                  پاسخ کارشناس (قابل مشاهده برای مشتری)
                 </label>
                 <div className="flex flex-wrap items-center gap-1">
                   {CANNED_REPLIES.map((preset) => (

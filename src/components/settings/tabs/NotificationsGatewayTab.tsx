@@ -1,4 +1,4 @@
-import { Mail, MessageSquare, ShieldAlert } from 'lucide-react';
+import { Mail, MessageSquare } from 'lucide-react';
 import type {
   SmsProviderType,
   StoreNotificationsSettings,
@@ -143,13 +143,6 @@ export function NotificationsGatewayTab({
         </div>
       </div>
 
-      <div className="p-3 rounded-lg bg-[#f6f6f7] border border-black/[0.08] flex items-center gap-2 text-[11px] text-[#52565e]">
-        <ShieldAlert className="h-4 w-4 text-[#52565e] shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <span>
-          تنظیمات این بخش در کلید اختصاصی <span className="font-mono text-[#111315]">admin_notification_settings</span> ذخیره می‌شوند و دسترسی عمومی (anon) روی آن‌ها بسته است.
-        </span>
-      </div>
-
       {/* SMS Settings */}
       <div className="pt-4 border-t border-black/[0.06] space-y-4">
         <div className="p-4 rounded-xl border border-black/[0.08] bg-[#f6f6f7] space-y-4">
@@ -275,6 +268,7 @@ export function NotificationsGatewayTab({
               value={notifications.email.fromEmail}
               onChange={(e) => updateEmail('fromEmail', e.target.value)}
               placeholder="noreply@codenameamir.ir"
+              hint="نشانی دامنه تاییدشده در سرویس ایمیل برای ارسال به مشتریان"
               error={errors['notifications.email.fromEmail']}
               className="font-mono"
             />
@@ -322,6 +316,30 @@ export function NotificationsGatewayTab({
                 checked={notifications.email.sendOnWelcome}
                 onChange={(checked) => updateEmail('sendOnWelcome', checked)}
                 label="ارسال ایمیل خوش‌آمدگویی هنگام ثبت‌نام"
+              />
+            </div>
+            <div className="p-3 rounded-lg bg-white border border-black/[0.06]">
+              <SwitchToggle
+                id="email-ticket-created"
+                checked={notifications.email.sendOnTicketCreated}
+                onChange={(checked) => updateEmail('sendOnTicketCreated', checked)}
+                label="ارسال ایمیل تایید هنگام ثبت تیکت پشتیبانی"
+              />
+            </div>
+            <div className="p-3 rounded-lg bg-white border border-black/[0.06]">
+              <SwitchToggle
+                id="email-ticket-status-changed"
+                checked={notifications.email.sendOnTicketStatusChanged}
+                onChange={(checked) => updateEmail('sendOnTicketStatusChanged', checked)}
+                label="ارسال ایمیل اطلاع‌رسانی تغییر وضعیت تیکت"
+              />
+            </div>
+            <div className="p-3 rounded-lg bg-white border border-black/[0.06] md:col-span-2">
+              <SwitchToggle
+                id="email-ticket-reply"
+                checked={notifications.email.sendOnTicketReply}
+                onChange={(checked) => updateEmail('sendOnTicketReply', checked)}
+                label="ارسال ایمیل هنگام ثبت پاسخ کارشناس روی تیکت"
               />
             </div>
           </div>

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Clock, MessageSquare, RefreshCw, Search } from 'lucide-react';
-import type { SupportTicket, TicketPriority, TicketStatus } from '../../types/admin';
+import type {
+  SupportTicket,
+  TicketNotificationDispatchSummary,
+  TicketPriority,
+  TicketStatus,
+} from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
@@ -23,7 +28,38 @@ import {
   ErrorState,
   LoadingSkeleton,
 } from '../ui/StateViews';
-import { TicketDetailDrawer, type TicketUpdatePayload } from './TicketDetailDrawer';
+import {
+  TicketDetailDrawer,
+  type TicketDirectReplyPayload,
+  type TicketUpdatePayload,
+} from './TicketDetailDrawer';
+
+function buildTicketEmailFeedback(
+  ticket: SupportTicket,
+  notifications: TicketNotificationDispatchSummary,
+  context: {
+    statusChanged: boolean;
+    replySubmitted: boolean;
+  }
+): string {
+  const parts: string[] = [];
+  if (notifications.replyDispatched && notifications.statusChangedDispatched) {
+    parts.push('ایمیل پاسخ کارشناس و تغییر وضعیت برای کاربر ارسال شد');
+  } else if (notifications.replyDispatched) {
+    parts.push('ایمیل پاسخ کارشناس برای کاربر ارسال شد');
+  } else if (notifications.statusChangedDispatched) {
+    parts.push('ایمیل اطلاع‌رسانی تغییر وضعیت برای کاربر ارسال شد');
+  } else if (context.replySubmitted || context.statusChanged) {
+    if (!ticket.email) {
+      parts.push('ایمیلی برای این تیکت ثبت نشده است؛ اطلاع‌رسانی ایمیلی انجام نشد');
+    } else {
+      parts.push(
+        'ارسال خودکار ایمیل برای این رویداد در تنظیمات غیرفعال است یا سرویس ایمیل در سرور پیکربندی نشده است'
+      );
+    }
+  }
+  return parts.join(' · ');
+}
 
 export function TicketsTab() {
   const { pushToast } = useToast();
@@ -76,7 +112,19 @@ export function TicketsTab() {
     void loadTickets();
   }, [loadTickets]);
 
+  const handleOpenTicket = async (ticket: SupportTicket) => {
+    setActiveTicket(ticket);
+    try {
+      const res = await adminApi.getTicket(ticket.id);
+      setActiveTicket((prev) => (prev?.id === ticket.id ? res.ticket : prev));
+      setItems((prev) => prev.map((t) => (t.id === res.ticket.id ? res.ticket : t)));
+    } catch {
+      // Keep list ticket row if single ticket endpoint is unavailable
+    }
+  };
+
   const handleSaveTicket = async (id: string, payload: TicketUpdatePayload) => {
+    const previous = items.find((t) => t.id === id) || activeTicket;
     try {
       const res = await adminApi.updateTicket(id, {
         status: payload.status,
@@ -86,16 +134,60 @@ export function TicketsTab() {
         adminReply: payload.adminReply || null,
       });
       setItems((prev) => prev.map((t) => (t.id === id ? res.ticket : t)));
+      setActiveTicket((prev) => (prev?.id === id ? res.ticket : prev));
+
+      const statusChanged = previous ? previous.status !== payload.status : false;
+      const replySubmitted =
+        Boolean(payload.adminReply.trim()) &&
+        payload.adminReply.trim() !== (previous?.adminReply || '').trim();
+      const emailNotice = buildTicketEmailFeedback(res.ticket, res.notifications, {
+        statusChanged,
+        replySubmitted,
+      });
+
       pushToast({
         tone: 'success',
-        title: 'تیکت به‌روزرسانی شد',
-        description: `#${res.ticket.ticketCode}`,
+        title: `تیکت #${res.ticket.ticketCode} به‌روزرسانی شد`,
+        description: emailNotice || undefined,
       });
     } catch (err) {
       pushToast({
         tone: 'error',
-        title: 'خطا در ثبت پاسخ تیکت',
+        title: 'خطا در ذخیره تغییرات تیکت',
         description: err instanceof ApiError ? err.message : 'لطفاً دوباره تلاش کنید.',
+      });
+      throw err;
+    }
+  };
+
+  const handleDirectReply = async (id: string, payload: TicketDirectReplyPayload) => {
+    try {
+      const res = await adminApi.replyToTicket(id, {
+        adminReply: payload.adminReply,
+        ...(payload.status ? { status: payload.status } : {}),
+      });
+      setItems((prev) => prev.map((t) => (t.id === id ? res.ticket : t)));
+      setActiveTicket((prev) => (prev?.id === id ? res.ticket : prev));
+
+      const emailNotice = buildTicketEmailFeedback(res.ticket, res.notifications, {
+        statusChanged: Boolean(payload.status),
+        replySubmitted: true,
+      });
+
+      pushToast({
+        tone: 'success',
+        title: `پاسخ کارشناس برای تیکت #${res.ticket.ticketCode} ثبت شد`,
+        description: emailNotice || undefined,
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'خطا در ارسال پاسخ تیکت',
+        description: isEndpointUnsupportedError(err)
+          ? 'مسیر POST /api/admin/tickets/:id/reply هنوز در سرور بک‌اند ثبت نشده است.'
+          : err instanceof ApiError
+            ? err.message
+            : 'لطفاً دوباره تلاش کنید.',
       });
       throw err;
     }
@@ -124,7 +216,7 @@ export function TicketsTab() {
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="جستجو با کد تیکت، نام مشتری یا تلفن..."
+                placeholder="جستجو با کد تیکت، نام مشتری، ایمیل یا تلفن..."
                 aria-label="جستجوی تیکت پشتیبانی"
                 className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
               />
@@ -140,9 +232,9 @@ export function TicketsTab() {
               className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             >
               <option value="all">همه وضعیت‌ها</option>
-              <option value="open">باز / در انتظار پاسخ</option>
-              <option value="in_progress">در حال بررسی</option>
-              <option value="resolved">بسته و حل‌شده</option>
+              <option value="open">{TICKET_STATUS_LABELS.open}</option>
+              <option value="in_progress">{TICKET_STATUS_LABELS.in_progress}</option>
+              <option value="resolved">{TICKET_STATUS_LABELS.resolved}</option>
             </select>
 
             <select
@@ -218,6 +310,15 @@ export function TicketsTab() {
                           <p className="text-[11px] text-[#52565e] tabular-nums-fa" dir="ltr">
                             {ticket.phone ? toPersianDigits(ticket.phone) : '—'}
                           </p>
+                          {ticket.email && (
+                            <p
+                              className="text-[11px] font-mono text-[#52565e] truncate max-w-[200px]"
+                              dir="ltr"
+                              title={ticket.email}
+                            >
+                              {ticket.email}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
                           <p className="text-[#111315]">{ticket.department}</p>
@@ -261,7 +362,7 @@ export function TicketsTab() {
                             type="button"
                             variant="secondary"
                             size="sm"
-                            onClick={() => setActiveTicket(ticket)}
+                            onClick={() => void handleOpenTicket(ticket)}
                           >
                             پاسخ و پیگیری
                           </Button>
@@ -288,6 +389,7 @@ export function TicketsTab() {
         ticket={activeTicket}
         onClose={() => setActiveTicket(null)}
         onSave={handleSaveTicket}
+        onSendReply={handleDirectReply}
       />
     </div>
   );

@@ -1375,8 +1375,10 @@ export function normalizeSupportTicket(raw: unknown, idx = 0): SupportTicket {
   return {
     id: toStringSafe(row.id, `ticket-${idx + 1}`),
     ticketCode: toStringSafe(row.ticketCode ?? row.ticket_code, ''),
+    userId: toOptionalString(row.userId ?? row.user_id),
     fullName: toStringSafe(row.fullName ?? row.full_name, 'کاربر'),
     phone: toStringSafe(row.phone, ''),
+    email: toOptionalString(row.email ?? row.userEmail ?? row.user_email),
     department: toStringSafe(row.department, 'پشتیبانی عمومی'),
     orderCode: toOptionalString(row.orderCode ?? row.order_code),
     message: toStringSafe(row.message, ''),
@@ -1388,6 +1390,33 @@ export function normalizeSupportTicket(raw: unknown, idx = 0): SupportTicket {
     adminReply: toOptionalString(row.adminReply ?? row.admin_reply),
     createdAt: toStringSafe(row.createdAt ?? row.created_at, ''),
     updatedAt: toOptionalString(row.updatedAt ?? row.updated_at) ?? undefined,
+  };
+}
+
+export function parseTicketMutationResponse(raw: unknown): {
+  ticket: SupportTicket;
+  notifications: { statusChangedDispatched: boolean; replyDispatched: boolean };
+} {
+  const ticket = parseEntityWrapper(
+    raw,
+    ['ticket', 'data'],
+    normalizeSupportTicket,
+    'پاسخ سرور پس از به‌روزرسانی تیکت معتبر نیست.'
+  );
+  const root = isRecord(raw) ? raw : {};
+  const notifRaw = isRecord(root.notifications) ? root.notifications : {};
+  return {
+    ticket,
+    notifications: {
+      statusChangedDispatched: toBooleanSafe(
+        notifRaw.statusChangedDispatched ?? notifRaw.status_changed_dispatched,
+        false
+      ),
+      replyDispatched: toBooleanSafe(
+        notifRaw.replyDispatched ?? notifRaw.reply_dispatched,
+        false
+      ),
+    },
   };
 }
 
@@ -2088,6 +2117,18 @@ export function normalizeStoreSettingsPayload(raw: unknown): StoreSettings {
         sendOnPaymentResult: toBooleanSafe(emailRaw.sendOnPaymentResult ?? emailRaw.send_on_payment_result, defaults.notifications.email.sendOnPaymentResult),
         sendOnStatusChanged: toBooleanSafe(emailRaw.sendOnStatusChanged ?? emailRaw.send_on_status_changed, defaults.notifications.email.sendOnStatusChanged),
         sendOnWelcome: toBooleanSafe(emailRaw.sendOnWelcome ?? emailRaw.send_on_welcome, defaults.notifications.email.sendOnWelcome),
+        sendOnTicketCreated: toBooleanSafe(
+          emailRaw.sendOnTicketCreated ?? emailRaw.send_on_ticket_created,
+          defaults.notifications.email.sendOnTicketCreated
+        ),
+        sendOnTicketStatusChanged: toBooleanSafe(
+          emailRaw.sendOnTicketStatusChanged ?? emailRaw.send_on_ticket_status_changed,
+          defaults.notifications.email.sendOnTicketStatusChanged
+        ),
+        sendOnTicketReply: toBooleanSafe(
+          emailRaw.sendOnTicketReply ?? emailRaw.send_on_ticket_reply,
+          defaults.notifications.email.sendOnTicketReply
+        ),
         footerSignature: toStringSafe(emailRaw.footerSignature ?? emailRaw.footer_signature, defaults.notifications.email.footerSignature),
       },
     },

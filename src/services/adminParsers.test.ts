@@ -36,6 +36,7 @@ import {
   parseGeneralStoreSettingsResponse,
   parseListWithTotal,
   parsePaginatedResponse,
+  parseTicketMutationResponse,
 } from './adminParsers';
 
 test('parseAdminMeResponse extracts user and enforces strict admin role mapping', () => {
@@ -895,6 +896,60 @@ test('normalizeCoupon parses applicable_product_ids and product_ids aliases clea
   });
   assert.deepEqual(fromApplicable.allowedProductIds, ['iphone-16-pro']);
 });
+
+test('normalizeSupportTicket, parseTicketMutationResponse, and settings email toggles handle ticket notifications', () => {
+  const ticket = normalizeSupportTicket({
+    id: 't-77',
+    ticket_code: 'TKT-77',
+    user_id: 'usr-77',
+    full_name: 'مریم رضایی',
+    phone: '09123334455',
+    email: 'maryam@example.com',
+    department: 'پشتیبانی فنی',
+    status: 'in_progress',
+    admin_reply: 'در حال بررسی توسط کارشناس است.',
+  });
+  assert.equal(ticket.userId, 'usr-77');
+  assert.equal(ticket.email, 'maryam@example.com');
+
+  const mutation = parseTicketMutationResponse({
+    ticket: {
+      id: 't-77',
+      ticket_code: 'TKT-77',
+      email: 'maryam@example.com',
+      status: 'resolved',
+      admin_reply: 'برطرف شد.',
+    },
+    notifications: {
+      statusChangedDispatched: true,
+      replyDispatched: true,
+    },
+  });
+  assert.equal(mutation.ticket.status, 'resolved');
+  assert.equal(mutation.notifications.statusChangedDispatched, true);
+  assert.equal(mutation.notifications.replyDispatched, true);
+
+  const settingsDefault = parseGeneralStoreSettingsResponse({ settings: {} });
+  assert.equal(settingsDefault.settings.notifications.email.sendOnTicketCreated, true);
+  assert.equal(settingsDefault.settings.notifications.email.sendOnTicketStatusChanged, true);
+  assert.equal(settingsDefault.settings.notifications.email.sendOnTicketReply, true);
+
+  const settingsCustom = parseGeneralStoreSettingsResponse({
+    settings: {
+      notifications: {
+        email: {
+          send_on_ticket_created: false,
+          send_on_ticket_status_changed: false,
+          sendOnTicketReply: false,
+        },
+      },
+    },
+  });
+  assert.equal(settingsCustom.settings.notifications.email.sendOnTicketCreated, false);
+  assert.equal(settingsCustom.settings.notifications.email.sendOnTicketStatusChanged, false);
+  assert.equal(settingsCustom.settings.notifications.email.sendOnTicketReply, false);
+});
+
 
 
 

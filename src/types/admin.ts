@@ -1085,8 +1085,10 @@ export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent';
 export interface SupportTicket {
   id: string;
   ticketCode: string;
+  userId?: string | null;
   fullName: string;
   phone: string;
+  email?: string | null;
   department: string;
   orderCode?: string | null;
   message: string;
@@ -1098,6 +1100,11 @@ export interface SupportTicket {
   adminReply?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface TicketNotificationDispatchSummary {
+  statusChangedDispatched: boolean;
+  replyDispatched: boolean;
 }
 
 // Product Q&A (Phase 4)
@@ -1565,6 +1572,9 @@ export interface StoreEmailNotificationSettings {
   sendOnPaymentResult: boolean;
   sendOnStatusChanged: boolean;
   sendOnWelcome: boolean;
+  sendOnTicketCreated: boolean;
+  sendOnTicketStatusChanged: boolean;
+  sendOnTicketReply: boolean;
   footerSignature: string;
 }
 
