@@ -1027,6 +1027,7 @@ export const adminApi = {
     });
     invalidateCachePrefix('warehouse-stock:');
     invalidateCachePrefix('stock-movements:');
+    invalidateCachePrefix('product:');
     invalidateCachePrefix('products:');
     invalidateCachePrefix('dashboard:');
     invalidateCachePrefix('audit-logs:');
@@ -1056,6 +1057,7 @@ export const adminApi = {
     });
     invalidateCachePrefix('warehouse-stock:');
     invalidateCachePrefix('stock-movements:');
+    invalidateCachePrefix('product:');
     invalidateCachePrefix('products:');
     invalidateCachePrefix('dashboard:');
     invalidateCachePrefix('audit-logs:');

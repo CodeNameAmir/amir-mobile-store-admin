@@ -46,6 +46,7 @@ import {
   DEVICE_CONDITION_LABELS,
   formatToman,
   formatTomanWords,
+  generateIdempotencyKey,
   slugifyProductId,
   toEnglishDigits,
   toPersianDigits,
@@ -63,7 +64,10 @@ import { Button } from '../components/ui/Button';
 import { PriceInput } from '../components/ui/PriceInput';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
-import { ProductVariantsSection } from '../components/products/ProductVariantsSection';
+import {
+  ProductVariantsSection,
+  type DraftProductVariant,
+} from '../components/products/ProductVariantsSection';
 import { ProductAttributesSection } from '../components/products/ProductAttributesSection';
 import { SocialMetaPreview } from '../components/seo/SocialMetaPreview';
 
@@ -253,6 +257,8 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
   const [generatingAiSeo, setGeneratingAiSeo] = useState(false);
   const [showSchemaPreview, setShowSchemaPreview] = useState(false);
   const [copiedProductUrl, setCopiedProductUrl] = useState(false);
+  const [draftVariants, setDraftVariants] = useState<DraftProductVariant[]>([]);
+  const [variantsCount, setVariantsCount] = useState<number>(0);
 
   const productSeoUrl = useMemo(
     () =>
@@ -453,6 +459,8 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
 
     setForm(EMPTY_INPUT);
     setLoadedProduct(null);
+    setDraftVariants([]);
+    setVariantsCount(0);
     setIdTouched(false);
     setErrors({});
     setLoadingProduct(false);
@@ -462,6 +470,12 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
   useEffect(() => {
     setImageFailed(false);
   }, [form.image]);
+
+  useEffect(() => {
+    if (isEdit && Array.isArray(loadedProduct?.variants)) {
+      setVariantsCount(loadedProduct.variants.length);
+    }
+  }, [isEdit, loadedProduct?.variants]);
 
   const safeColors = Array.isArray(form.colors) ? form.colors : [];
   const safeStorageOptions = Array.isArray(form.storageOptions) ? form.storageOptions : [];
@@ -843,15 +857,76 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
       } else {
         const res = await adminApi.createProduct(cleaned);
         setCachedValue(`product:${res.product.id}`, res.product);
-        pushToast({
-          tone: 'success',
-          title: 'محصول جدید با موفقیت ثبت شد',
-          description: res.product.nameFa,
-        });
-        if (redirectAfterCreateTo === 'variants') {
+
+        let createdVariantsCount = 0;
+        const variantErrors: string[] = [];
+
+        if (draftVariants.length > 0) {
+          let fallbackWarehouseId = '';
+          const needsWarehouse = draftVariants.some(
+            (d) => d.initialStock > 0 && !d.warehouseId
+          );
+          if (needsWarehouse) {
+            try {
+              const whRes = await adminApi.listWarehouses();
+              const activeWh =
+                whRes.warehouses.find((w) => w.isActive !== false) ||
+                whRes.warehouses[0];
+              fallbackWarehouseId = activeWh?.id || '';
+            } catch {
+              fallbackWarehouseId = '';
+            }
+          }
+
+          for (const draft of draftVariants) {
+            const { draftId: _draftId, initialStock, warehouseId, ...variantPayload } = draft;
+            try {
+              const createdVar = await adminApi.createProductVariant(
+                res.product.id,
+                variantPayload
+              );
+              createdVariantsCount += 1;
+              const targetWh = warehouseId || fallbackWarehouseId;
+              if (initialStock > 0 && targetWh) {
+                await adminApi.createStockMovement({
+                  warehouseId: targetWh,
+                  variantId: createdVar.variant.id,
+                  movementType: 'opening_balance',
+                  quantityChange: Math.floor(initialStock),
+                  noteFa: `موجودی اولیه هنگام ایجاد محصول و تنوع ${variantPayload.sku}`,
+                  idempotencyKey: generateIdempotencyKey(),
+                });
+              }
+            } catch (err) {
+              variantErrors.push(
+                `${variantPayload.sku}: ${err instanceof ApiError ? err.message : 'خطا'}`
+              );
+            }
+          }
+          setDraftVariants([]);
+        }
+
+        if (variantErrors.length > 0) {
+          pushToast({
+            tone: 'warning',
+            title: 'محصول ثبت شد اما برخی تنوع‌ها خطا داشتند',
+            description: variantErrors.slice(0, 2).join(' | '),
+          });
           navigate(`/products/edit?id=${encodeURIComponent(res.product.id)}&tab=variants`);
         } else {
-          navigate('/products');
+          pushToast({
+            tone: 'success',
+            title:
+              createdVariantsCount > 0
+                ? `محصول و ${toPersianDigits(createdVariantsCount)} تنوع با موفقیت ثبت شد`
+                : 'محصول جدید با موفقیت ثبت شد',
+            description: res.product.nameFa,
+          });
+          if (redirectAfterCreateTo === 'variants') {
+            navigate(`/products/edit?id=${encodeURIComponent(res.product.id)}&tab=variants`);
+          } else {
+            navigate('/products');
+          }
         }
       }
     } catch (err) {
@@ -1014,7 +1089,12 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
           }`}
         >
           <Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          <span>تنوع‌ها و قیمت‌گذاری</span>
+          <span>
+            تنوع‌ها و قیمت‌گذاری
+            {(isEdit ? variantsCount : draftVariants.length) > 0
+              ? ` (${toPersianDigits(isEdit ? variantsCount : draftVariants.length)})`
+              : ''}
+          </span>
         </button>
         <button
           type="button"
@@ -1033,37 +1113,23 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
       </div>
 
       {activeTab === 'variants' ? (
-        isEdit && form.id ? (
-          <ProductVariantsSection
-            productId={form.id}
-            initialVariants={loadedProduct?.variants}
-          />
-        ) : (
-          <Card padding="lg">
-            <div className="py-8 text-center space-y-3 max-w-md mx-auto">
-              <div className="h-10 w-10 rounded-lg bg-[#f1f2f4] border border-black/[0.08] text-[#52565e] flex items-center justify-center mx-auto">
-                <Layers className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
-              </div>
-              <h2 className="text-sm font-semibold text-[#111315]">
-                ابتدا اطلاعات پایه محصول را ثبت کنید
-              </h2>
-              <p className="text-xs text-[#52565e] leading-5">
-                برای تعریف کدهای SKU، پارت‌نامبر و قیمت خرید و فروش تنوع‌ها، ابتدا باید محصول در پایگاه داده ایجاد شود.
-              </p>
-              <div className="pt-2">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  loading={submitting}
-                  onClick={() => void submitProduct('variants')}
-                >
-                  ثبت محصول و ورود به بخش تنوع‌ها
-                </Button>
-              </div>
-            </div>
-          </Card>
-        )
+        <ProductVariantsSection
+          mode={isEdit && form.id ? 'edit' : 'create'}
+          productId={form.id || form.slug || ''}
+          initialVariants={isEdit ? loadedProduct?.variants : undefined}
+          productDefaults={{
+            nameEn: form.nameEn,
+            brand: form.brand,
+            price: form.price,
+            originalPrice: form.originalPrice,
+            warrantyId: form.warrantyId,
+            colors: safeColors,
+            storageOptions: safeStorageOptions,
+          }}
+          draftVariants={draftVariants}
+          onDraftVariantsChange={setDraftVariants}
+          onVariantsCountChange={setVariantsCount}
+        />
       ) : activeTab === 'attributes' ? (
         isEdit && form.id ? (
           <ProductAttributesSection
@@ -1462,11 +1528,22 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
 
           {/* Section 3: Variants (Colors & Storage Options) */}
           <Card padding="lg">
-            <div className="mb-4 pb-3 border-b border-black/[0.06]">
-              <h2 className="text-sm font-semibold text-[#111315]">۳. تنوع رنگ‌بندی و ظرفیت‌ها</h2>
-              <p className="mt-1 text-xs text-[#52565e]">
-                گزینه‌های انتخابی خریدار در صفحه محصول (رنگ، کد رنگ، ظرفیت و اختلاف قیمت)
-              </p>
+            <div className="mb-4 pb-3 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[#111315]">۳. تنوع رنگ‌بندی و ظرفیت‌ها</h2>
+                <p className="mt-1 text-xs text-[#52565e]">
+                  گزینه‌های انتخابی خریدار در صفحه محصول (این رنگ‌ها و ظرفیت‌ها در تب «تنوع‌ها و قیمت‌گذاری» هم آماده انتخاب می‌شوند)
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setActiveTab('variants')}
+                icon={<Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                مدیریت قیمت و موجودی هر تنوع
+              </Button>
             </div>
 
             <div className="space-y-6">
