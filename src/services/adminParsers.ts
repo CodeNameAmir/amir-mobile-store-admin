@@ -2711,15 +2711,34 @@ export function parsePaginatedResponse<T>(
   raw: unknown,
   mapper: (item: unknown, index: number) => T,
   alternativeKeys: string[] = [],
-  defaultPageSize = 12
+  defaultPageSize = 12,
+  requestedPage?: number
 ): PaginatedResponse<T> {
+  const safeDefaultPageSize = Math.max(1, Math.floor(defaultPageSize));
+
   if (Array.isArray(raw)) {
-    const items = raw.map((item, idx) => mapper(item, idx));
+    const allItems = raw.map((item, idx) => mapper(item, idx));
+    if (requestedPage !== undefined) {
+      const total = allItems.length;
+      const totalPages = Math.max(1, Math.ceil(total / safeDefaultPageSize));
+      const safePage = Math.min(Math.max(1, Math.floor(requestedPage)), totalPages);
+      const sliced = allItems.slice(
+        (safePage - 1) * safeDefaultPageSize,
+        safePage * safeDefaultPageSize
+      );
+      return {
+        items: sliced,
+        total,
+        page: safePage,
+        pageSize: safeDefaultPageSize,
+        totalPages,
+      };
+    }
     return {
-      items,
-      total: items.length,
+      items: allItems,
+      total: allItems.length,
       page: 1,
-      pageSize: Math.max(1, items.length || defaultPageSize),
+      pageSize: Math.max(1, allItems.length || safeDefaultPageSize),
       totalPages: 1,
     };
   }
@@ -2744,18 +2763,44 @@ export function parsePaginatedResponse<T>(
     throw new ApiError('فهرست داده‌ها در پاسخ سرور یافت نشد یا ساختار آن نامعتبر است.', 502, undefined, raw);
   }
 
-  const items = listCandidate.map((item, idx) => mapper(item, idx));
+  const allItems = listCandidate.map((item, idx) => mapper(item, idx));
   const paginationObj = isRecord(raw.pagination) ? raw.pagination : raw;
 
-  const total = Math.max(items.length, Math.floor(toFiniteNumber(paginationObj.total, items.length)));
+  if (requestedPage !== undefined && allItems.length > safeDefaultPageSize) {
+    const total = Math.max(
+      allItems.length,
+      Math.floor(toFiniteNumber(paginationObj.total, allItems.length))
+    );
+    const totalPages = Math.max(1, Math.ceil(total / safeDefaultPageSize));
+    const safePage = Math.min(Math.max(1, Math.floor(requestedPage)), totalPages);
+    const sliced = allItems.slice(
+      (safePage - 1) * safeDefaultPageSize,
+      safePage * safeDefaultPageSize
+    );
+    return {
+      items: sliced,
+      total,
+      page: safePage,
+      pageSize: safeDefaultPageSize,
+      totalPages,
+    };
+  }
+
+  const total = Math.max(
+    allItems.length,
+    Math.floor(toFiniteNumber(paginationObj.total, allItems.length))
+  );
   const page = Math.max(1, Math.floor(toFiniteNumber(paginationObj.page, 1)));
   const explicitPageSize = toOptionalFiniteNumber(paginationObj.pageSize ?? paginationObj.page_size);
   const inferredPageSize =
     explicitPageSize !== null
       ? explicitPageSize
-      : page === 1 && total > items.length && items.length > 0 && items.length < defaultPageSize
-        ? items.length
-        : defaultPageSize;
+      : page === 1 &&
+          total > allItems.length &&
+          allItems.length > 0 &&
+          allItems.length < safeDefaultPageSize
+        ? allItems.length
+        : safeDefaultPageSize;
   const pageSize = Math.max(1, Math.floor(inferredPageSize));
   const computedTotalPages = Math.max(1, Math.ceil(total / pageSize));
   const totalPages = Math.max(
@@ -2764,7 +2809,7 @@ export function parsePaginatedResponse<T>(
   );
 
   return {
-    items,
+    items: allItems,
     total,
     page,
     pageSize,

@@ -7,6 +7,8 @@ interface PaginationProps {
   total: number;
   pageSize: number;
   onPageChange: (nextPage: number) => void;
+  pageSizeOptions?: number[];
+  onPageSizeChange?: (nextPageSize: number) => void;
 }
 
 export function Pagination({
@@ -15,6 +17,8 @@ export function Pagination({
   total,
   pageSize,
   onPageChange,
+  pageSizeOptions,
+  onPageSizeChange,
 }: PaginationProps) {
   if (total <= 0) return null;
 
@@ -31,9 +35,29 @@ export function Pagination({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-black/[0.08] text-xs text-[#52565e]">
-      <div className="tabular-nums-fa">
-        نمایش {toPersianDigits(start)} تا {toPersianDigits(end)} از{' '}
-        <span className="font-medium text-[#111315]">{toPersianDigits(total)}</span> مورد
+      <div className="flex flex-wrap items-center gap-3 tabular-nums-fa">
+        <span>
+          نمایش {toPersianDigits(start)} تا {toPersianDigits(end)} از{' '}
+          <span className="font-medium text-[#111315]">{toPersianDigits(total)}</span> مورد
+        </span>
+
+        {onPageSizeChange && pageSizeOptions && pageSizeOptions.length > 0 && (
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#52565e]">
+            <span>در هر صفحه:</span>
+            <select
+              aria-label="تعداد در هر صفحه"
+              value={pageSize}
+              onChange={(e) => onPageSizeChange(Number(e.target.value) || pageSize)}
+              className="h-7 px-2 rounded-md border border-black/[0.12] bg-white text-[11px] text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              {pageSizeOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {toPersianDigits(opt)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       <nav className="flex items-center gap-1" aria-label="صفحه‌بندی">

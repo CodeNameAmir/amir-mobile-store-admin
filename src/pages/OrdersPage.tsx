@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Eye, EyeOff, Plus, RotateCcw, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Eye,
+  EyeOff,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import type { DeliverySlot, OrderRecord, OrderStatus } from '../types/admin';
 import { adminApi } from '../services/adminApi';
-import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
+import { fetchWithDedupe, getCachedValue, invalidateCachePrefix } from '../services/adminCache';
 import { ApiError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
@@ -23,11 +35,26 @@ import {
   STANDARD_SHIPPING_CARRIERS,
   toPersianDigits,
 } from '../utils/formatters';
-import { matchesOrderCarrierAndPaymentFilter } from '../utils/orderFilters';
+import {
+  filterAndSortOrders,
+  matchesOrderFilters,
+  type OrderPaymentFilter,
+  type OrderSortOption,
+  type OrderTrackingFilter,
+} from '../utils/orderFilters';
+import {
+  formatGregorianKeyToJalali,
+  paginateSlice,
+  resolveDateRangeBounds,
+  type DateRangePreset,
+} from '../utils/dateRangeFilters';
+import { collectAllPaginatedItems } from '../utils/paginatedCollector';
 import { maskPhone } from '../utils/masking';
 import { buildOrderEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { PriceInput } from '../components/ui/PriceInput';
+import { DateRangeFields } from '../components/ui/DateRangeFields';
 import { Pagination } from '../components/ui/Pagination';
 import { OrderPaymentBadge, OrderStatusBadge } from '../components/ui/StatusBadge';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
@@ -46,13 +73,27 @@ export function OrdersPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<OrderPaymentFilter>('all');
   const [slotFilter, setSlotFilter] = useState<DeliverySlot | 'all'>('all');
   const [shippingCarrierFilter, setShippingCarrierFilter] = useState<string>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
+  const [cityFilter, setCityFilter] = useState<string>('all');
+  const [trackingFilter, setTrackingFilter] = useState<OrderTrackingFilter>('all');
+  const [minAmount, setMinAmount] = useState<number | null>(null);
+  const [maxAmount, setMaxAmount] = useState<number | null>(null);
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState<OrderSortOption>('newest');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
   const [revealPii, setRevealPii] = useState(false);
 
   const [items, setItems] = useState<OrderRecord[]>([]);
+  const [filteredAllOrders, setFilteredAllOrders] = useState<OrderRecord[] | null>(null);
+  const [knownCities, setKnownCities] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -112,15 +153,46 @@ export function OrdersPage() {
 
   const loadOrders = useCallback(
     async (forceRefresh = false) => {
-      const cacheKey = `orders:${debouncedSearch.trim()}:${statusFilter}:${slotFilter}:${shippingCarrierFilter}:${paymentMethodFilter}:${page}`;
+      if (forceRefresh) {
+        invalidateCachePrefix('orders:');
+      }
+
+      const effectiveBounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
+      const cacheKey = [
+        'orders:list',
+        debouncedSearch.trim(),
+        statusFilter,
+        paymentStatusFilter,
+        slotFilter,
+        shippingCarrierFilter,
+        paymentMethodFilter,
+        cityFilter,
+        trackingFilter,
+        minAmount ?? '',
+        maxAmount ?? '',
+        datePreset,
+        effectiveBounds.fromKey ?? '',
+        effectiveBounds.toKey ?? '',
+        sortBy,
+        page,
+        pageSize,
+      ].join(':');
+
       const cached = !forceRefresh
-        ? getCachedValue<{ items: OrderRecord[]; total: number; totalPages: number }>(cacheKey)
+        ? getCachedValue<{
+            items: OrderRecord[];
+            total: number;
+            totalPages: number;
+            page: number;
+            allFiltered?: OrderRecord[] | null;
+          }>(cacheKey)
         : null;
 
       if (cached) {
         setItems(Array.isArray(cached.data.items) ? cached.data.items : []);
         setTotal(cached.data.total);
         setTotalPages(cached.data.totalPages);
+        setFilteredAllOrders(cached.data.allFiltered ?? null);
         setLoading(false);
         setError(null);
         if (cached.isFresh) return;
@@ -130,103 +202,124 @@ export function OrdersPage() {
       }
 
       try {
-        const hasExtraFilter =
-          shippingCarrierFilter !== 'all' || paymentMethodFilter !== 'all';
-
         const res = await fetchWithDedupe(cacheKey, async () => {
-          const baseParams = {
+          const criteria = {
+            search: debouncedSearch.trim(),
+            status: statusFilter,
+            paymentStatus: paymentStatusFilter,
+            deliverySlot: slotFilter,
+            shippingCarrier: shippingCarrierFilter,
+            paymentMethod: paymentMethodFilter,
+            city: cityFilter,
+            trackingStatus: trackingFilter,
+            minAmount,
+            maxAmount,
+            datePreset,
+            dateFrom,
+            dateTo,
+            sort: sortBy,
+          };
+
+          const hasClientOnlyFilter =
+            paymentStatusFilter !== 'all' ||
+            shippingCarrierFilter !== 'all' ||
+            paymentMethodFilter !== 'all' ||
+            cityFilter !== 'all' ||
+            trackingFilter !== 'all' ||
+            (minAmount !== null && minAmount > 0) ||
+            (maxAmount !== null && maxAmount > 0) ||
+            datePreset !== 'all' ||
+            Boolean(dateFrom) ||
+            Boolean(dateTo) ||
+            sortBy !== 'newest';
+
+          const firstRes = await adminApi.listOrders({
             search: debouncedSearch.trim() || undefined,
             status: statusFilter,
             deliverySlot: slotFilter,
             shippingCarrier: shippingCarrierFilter,
             paymentMethod: paymentMethodFilter,
-          };
-
-          const firstRes = await adminApi.listOrders({
-            ...baseParams,
+            dateFrom: effectiveBounds.fromKey || undefined,
+            dateTo: effectiveBounds.toKey || undefined,
             page,
-            pageSize: 12,
+            pageSize,
           });
-
-          if (!hasExtraFilter) {
-            return firstRes;
-          }
 
           const firstItems = Array.isArray(firstRes.items) ? firstRes.items : [];
-          const hasMismatch = firstItems.some(
-            (o) =>
-              !matchesOrderCarrierAndPaymentFilter(
-                o,
-                {
-                  shippingCarrier: shippingCarrierFilter,
-                  paymentMethod: paymentMethodFilter,
-                },
-                storeShippingMethods,
-                storePaymentMethods
-              )
-          );
-
-          if (!hasMismatch) {
-            return firstRes;
-          }
-
-          // Server did not filter by shippingCarrier/paymentMethod: perform accurate client-side filtering
-          const batch1 = await adminApi.listOrders({
-            search: debouncedSearch.trim() || undefined,
-            status: statusFilter,
-            deliverySlot: slotFilter,
-            page: 1,
-            pageSize: 100,
-          });
-          const allCollected: OrderRecord[] = [...(batch1.items || [])];
-          const extraPages = Math.min(Math.max(1, batch1.totalPages), 10);
-          if (extraPages > 1) {
-            const rest = await Promise.all(
-              Array.from({ length: extraPages - 1 }, (_, idx) =>
-                adminApi
-                  .listOrders({
-                    search: debouncedSearch.trim() || undefined,
+          const hasServerMismatch =
+            firstItems.length > pageSize ||
+            (firstRes.page !== page && firstRes.total > firstItems.length) ||
+            firstItems.some(
+              (o) =>
+                !matchesOrderFilters(
+                  o,
+                  {
+                    search: debouncedSearch.trim(),
                     status: statusFilter,
                     deliverySlot: slotFilter,
-                    page: idx + 2,
-                    pageSize: 100,
-                  })
-                  .then((r) => r.items)
-                  .catch(() => [] as OrderRecord[])
-              )
+                  },
+                  storeShippingMethods,
+                  storePaymentMethods
+                )
             );
-            for (const list of rest) {
-              allCollected.push(...list);
-            }
+
+          // If search returned 0 items from server (e.g. backend didn't normalize # / Persian digits / nested item names), verify against full snapshot
+          const shouldVerifyEmptySearch =
+            Boolean(debouncedSearch.trim()) && firstItems.length === 0;
+
+          if (!hasClientOnlyFilter && !hasServerMismatch && !shouldVerifyEmptySearch) {
+            return {
+              items: firstItems,
+              total: firstRes.total,
+              totalPages: firstRes.totalPages,
+              page: firstRes.page,
+              allFiltered: null as OrderRecord[] | null,
+            };
           }
 
-          const filtered = allCollected.filter((o) =>
-            matchesOrderCarrierAndPaymentFilter(
-              o,
-              {
-                shippingCarrier: shippingCarrierFilter,
-                paymentMethod: paymentMethodFilter,
-              },
-              storeShippingMethods,
-              storePaymentMethods
+          const allOrders = await fetchWithDedupe('orders:snapshot:all', () =>
+            collectAllPaginatedItems(
+              (p, ps) => adminApi.listOrders({ page: p, pageSize: ps }),
+              (o) => o.orderCode || o.id || ''
             )
           );
-          const filteredTotal = filtered.length;
-          const filteredTotalPages = Math.max(1, Math.ceil(filteredTotal / 12));
-          const safePage = Math.min(Math.max(1, page), filteredTotalPages);
-          const sliced = filtered.slice((safePage - 1) * 12, safePage * 12);
+
+          const filtered = filterAndSortOrders(
+            allOrders,
+            criteria,
+            storeShippingMethods,
+            storePaymentMethods
+          );
+          const paged = paginateSlice(filtered, page, pageSize);
+
           return {
-            items: sliced,
-            total: filteredTotal,
-            totalPages: filteredTotalPages,
-            page: safePage,
-            pageSize: 12,
+            items: paged.items,
+            total: paged.total,
+            totalPages: paged.totalPages,
+            page: paged.page,
+            allFiltered: filtered,
           };
         });
 
-        setItems(Array.isArray(res.items) ? res.items : []);
+        const nextItems = Array.isArray(res.items) ? res.items : [];
+        setItems(nextItems);
         setTotal(res.total);
         setTotalPages(res.totalPages);
+        setFilteredAllOrders(res.allFiltered ?? null);
+        if (res.page !== page) {
+          setPage(res.page);
+        }
+
+        const citySource = res.allFiltered ?? nextItems;
+        if (citySource.length > 0) {
+          setKnownCities((prev) => {
+            const merged = new Set(prev);
+            for (const o of citySource) {
+              if (o.city && o.city.trim()) merged.add(o.city.trim());
+            }
+            return Array.from(merged).sort((a, b) => a.localeCompare(b, 'fa'));
+          });
+        }
       } catch (err) {
         if (!cached) {
           setError(err instanceof ApiError ? err.message : 'خطا در دریافت لیست سفارش‌ها.');
@@ -238,10 +331,20 @@ export function OrdersPage() {
     [
       debouncedSearch,
       statusFilter,
+      paymentStatusFilter,
       slotFilter,
       shippingCarrierFilter,
       paymentMethodFilter,
+      cityFilter,
+      trackingFilter,
+      minAmount,
+      maxAmount,
+      datePreset,
+      dateFrom,
+      dateTo,
+      sortBy,
       page,
+      pageSize,
       storeShippingMethods,
       storePaymentMethods,
     ]
@@ -420,9 +523,15 @@ export function OrdersPage() {
   };
 
   const safeItems = Array.isArray(items) ? items : [];
+  const exportSource = filteredAllOrders && filteredAllOrders.length > 0 ? filteredAllOrders : safeItems;
+
+  const filteredAmountSum = useMemo(() => {
+    const src = filteredAllOrders ?? safeItems;
+    return src.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+  }, [filteredAllOrders, safeItems]);
 
   const handleExportCsv = () => {
-    if (safeItems.length === 0) return;
+    if (exportSource.length === 0) return;
     const csv = buildCsv(
       [
         'کد سفارش',
@@ -440,7 +549,7 @@ export function OrdersPage() {
         'وضعیت پرداخت',
         'تاریخ',
       ],
-      safeItems.map((o) => [
+      exportSource.map((o) => [
         o.orderCode,
         o.customerName,
         showFullPii ? o.customerPhone : maskPhone(o.customerPhone),
@@ -460,22 +569,44 @@ export function OrdersPage() {
     downloadCsvFile('ams-orders.csv', csv);
   };
 
+  const activeAdvancedCount =
+    (shippingCarrierFilter !== 'all' ? 1 : 0) +
+    (paymentMethodFilter !== 'all' ? 1 : 0) +
+    (slotFilter !== 'all' ? 1 : 0) +
+    (cityFilter !== 'all' ? 1 : 0) +
+    (trackingFilter !== 'all' ? 1 : 0) +
+    (minAmount !== null && minAmount > 0 ? 1 : 0) +
+    (maxAmount !== null && maxAmount > 0 ? 1 : 0) +
+    (dateFrom || dateTo ? 1 : 0);
+
   const hasActiveFilters =
     Boolean(search.trim()) ||
     statusFilter !== 'all' ||
-    slotFilter !== 'all' ||
-    shippingCarrierFilter !== 'all' ||
-    paymentMethodFilter !== 'all';
+    paymentStatusFilter !== 'all' ||
+    datePreset !== 'all' ||
+    sortBy !== 'newest' ||
+    activeAdvancedCount > 0;
 
   const handleResetFilters = () => {
     setSearch('');
     setDebouncedSearch('');
     setStatusFilter('all');
+    setPaymentStatusFilter('all');
     setSlotFilter('all');
     setShippingCarrierFilter('all');
     setPaymentMethodFilter('all');
+    setCityFilter('all');
+    setTrackingFilter('all');
+    setMinAmount(null);
+    setMaxAmount(null);
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setSortBy('newest');
     setPage(1);
   };
+
+  const activeDateBounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
 
   return (
     <div className="space-y-6">
@@ -484,11 +615,20 @@ export function OrdersPage() {
           <div>
             <h1 className="text-xl font-semibold text-[#111315]">مدیریت سفارش‌ها و مرسولات</h1>
             <p className="mt-1 text-xs text-[#52565e]">
-              بررسی جزئیات، کد رهگیری شاپرک و پستی، تغییر وضعیت ارسال و مدیریت لغو سفارش
+              جستجوی سریع با کد سفارش، نام مشتری، موبایل، کد رهگیری، بازه زمانی و مبلغ
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadOrders(true)}
+              icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              به‌روزرسانی
+            </Button>
             {canViewFullPii && (
               <Button
                 type="button"
@@ -509,7 +649,7 @@ export function OrdersPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={safeItems.length === 0}
+              disabled={exportSource.length === 0}
               onClick={handleExportCsv}
               icon={<Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
             >
@@ -530,27 +670,41 @@ export function OrdersPage() {
         </div>
 
         <Card padding="sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[240px]">
-              <Search
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="جستجو با کد سفارش، نام یا موبایل مشتری"
-                aria-label="جستجوی سفارش"
-                className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
-              />
-            </div>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[260px]">
+                <Search
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="جستجو با کد سفارش (#AMS...)، نام، موبایل، کد رهگیری یا نام کالا"
+                  aria-label="جستجوی سفارش"
+                  className="w-full h-9 pr-9 pl-8 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="پاک کردن عبارت جستجو"
+                    onClick={() => {
+                      setSearch('');
+                      setDebouncedSearch('');
+                      setPage(1);
+                    }}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded text-[#7c818c] hover:text-[#111315]"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="فیلتر وضعیت سفارش"
                 value={statusFilter}
@@ -560,7 +714,7 @@ export function OrdersPage() {
                 }}
                 className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               >
-                <option value="all">همه وضعیت‌ها</option>
+                <option value="all">همه وضعیت‌های سفارش</option>
                 {Object.entries(ORDER_STATUS_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
                     {label}
@@ -569,52 +723,81 @@ export function OrdersPage() {
               </select>
 
               <select
-                aria-label="فیلتر نحوه ارسال"
-                value={shippingCarrierFilter}
+                aria-label="فیلتر وضعیت پرداخت"
+                value={paymentStatusFilter}
                 onChange={(e) => {
-                  setShippingCarrierFilter(e.target.value);
+                  setPaymentStatusFilter(e.target.value as OrderPaymentFilter);
                   setPage(1);
                 }}
                 className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               >
-                <option value="all">همه روش‌های ارسال</option>
-                {shippingCarrierOptions.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
+                <option value="all">همه وضعیت‌های پرداخت</option>
+                <option value="paid">پرداخت تاییدشده</option>
+                <option value="unpaid">پرداخت‌نشده</option>
+                <option value="pending">در انتظار تایید درگاه</option>
+                <option value="failed">پرداخت ناموفق</option>
+                <option value="refunded">مستردشده</option>
               </select>
 
-              <select
-                aria-label="فیلتر نحوه پرداخت"
-                value={paymentMethodFilter}
-                onChange={(e) => {
-                  setPaymentMethodFilter(e.target.value);
+              <DateRangeFields
+                preset={datePreset}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                showCustomInputs={false}
+                onPresetChange={(next) => {
+                  setDatePreset(next);
+                  if (next !== 'custom') {
+                    setDateFrom('');
+                    setDateTo('');
+                  } else {
+                    setAdvancedOpen(true);
+                  }
                   setPage(1);
                 }}
-                className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-              >
-                <option value="all">همه روش‌های پرداخت</option>
-                {paymentMethodOptions.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onDateFromChange={(val) => {
+                  setDateFrom(val);
+                  setPage(1);
+                }}
+                onDateToChange={(val) => {
+                  setDateTo(val);
+                  setPage(1);
+                }}
+              />
 
               <select
-                aria-label="فیلتر بازه ارسال"
-                value={slotFilter}
+                aria-label="مرتب‌سازی سفارش‌ها"
+                value={sortBy}
                 onChange={(e) => {
-                  setSlotFilter(e.target.value as DeliverySlot | 'all');
+                  setSortBy(e.target.value as OrderSortOption);
                   setPage(1);
                 }}
                 className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               >
-                <option value="all">همه بازه‌های ارسال</option>
-                <option value="express">ارسال اکسپرس</option>
-                <option value="standard">ارسال استاندارد</option>
+                <option value="newest">جدیدترین سفارش‌ها</option>
+                <option value="oldest">قدیمی‌ترین سفارش‌ها</option>
+                <option value="amount_desc">بیشترین مبلغ</option>
+                <option value="amount_asc">کمترین مبلغ</option>
               </select>
+
+              <Button
+                type="button"
+                variant={advancedOpen || activeAdvancedCount > 0 ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+                icon={
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                }
+              >
+                <span>
+                  فیلترهای پیشرفته
+                  {activeAdvancedCount > 0 ? ` (${toPersianDigits(activeAdvancedCount)})` : ''}
+                </span>
+                {advancedOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} aria-hidden="true" />
+                )}
+              </Button>
 
               {hasActiveFilters && (
                 <Button
@@ -628,6 +811,254 @@ export function OrdersPage() {
                 </Button>
               )}
             </div>
+
+            {(advancedOpen || datePreset === 'custom') && (
+              <div className="pt-3 border-t border-black/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="sm:col-span-2 lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="order-date-from"
+                      className="block text-[11px] font-medium text-[#52565e] mb-1"
+                    >
+                      از تاریخ
+                    </label>
+                    <input
+                      id="order-date-from"
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => {
+                        setDateFrom(e.target.value);
+                        setDatePreset('custom');
+                        setPage(1);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                    />
+                    {dateFrom && (
+                      <p className="mt-1 text-[10px] text-[#52565e] tabular-nums-fa">
+                        معادل {formatGregorianKeyToJalali(dateFrom)}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-date-to"
+                      className="block text-[11px] font-medium text-[#52565e] mb-1"
+                    >
+                      تا تاریخ
+                    </label>
+                    <input
+                      id="order-date-to"
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => {
+                        setDateTo(e.target.value);
+                        setDatePreset('custom');
+                        setPage(1);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                    />
+                    {dateTo && (
+                      <p className="mt-1 text-[10px] text-[#52565e] tabular-nums-fa">
+                        معادل {formatGregorianKeyToJalali(dateTo)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-min-amount"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    حداقل مبلغ سفارش (تومان)
+                  </label>
+                  <PriceInput
+                    id="order-min-amount"
+                    value={minAmount}
+                    onChange={(val) => {
+                      setMinAmount(val);
+                      setPage(1);
+                    }}
+                    placeholder="مثلاً ۱٬۰۰۰٬۰۰۰"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-max-amount"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    حداکثر مبلغ سفارش (تومان)
+                  </label>
+                  <PriceInput
+                    id="order-max-amount"
+                    value={maxAmount}
+                    onChange={(val) => {
+                      setMaxAmount(val);
+                      setPage(1);
+                    }}
+                    placeholder="مثلاً ۱۰۰٬۰۰۰٬۰۰۰"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-carrier-filter"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    نحوه ارسال
+                  </label>
+                  <select
+                    id="order-carrier-filter"
+                    value={shippingCarrierFilter}
+                    onChange={(e) => {
+                      setShippingCarrierFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  >
+                    <option value="all">همه روش‌های ارسال</option>
+                    {shippingCarrierOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-payment-method-filter"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    روش پرداخت
+                  </label>
+                  <select
+                    id="order-payment-method-filter"
+                    value={paymentMethodFilter}
+                    onChange={(e) => {
+                      setPaymentMethodFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  >
+                    <option value="all">همه روش‌های پرداخت</option>
+                    {paymentMethodOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-slot-filter"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    بازه زمانی ارسال
+                  </label>
+                  <select
+                    id="order-slot-filter"
+                    value={slotFilter}
+                    onChange={(e) => {
+                      setSlotFilter(e.target.value as DeliverySlot | 'all');
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  >
+                    <option value="all">همه بازه‌های ارسال</option>
+                    <option value="express">ارسال اکسپرس</option>
+                    <option value="standard">ارسال استاندارد</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor="order-city-filter"
+                      className="block text-[11px] font-medium text-[#52565e] mb-1"
+                    >
+                      شهر مقصد
+                    </label>
+                    <select
+                      id="order-city-filter"
+                      value={cityFilter}
+                      onChange={(e) => {
+                        setCityFilter(e.target.value);
+                        setPage(1);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                    >
+                      <option value="all">همه شهرها</option>
+                      {knownCities.map((city) => (
+                        <option key={city} value={city}>
+                          {city}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="order-tracking-filter"
+                      className="block text-[11px] font-medium text-[#52565e] mb-1"
+                    >
+                      کد رهگیری پستی
+                    </label>
+                    <select
+                      id="order-tracking-filter"
+                      value={trackingFilter}
+                      onChange={(e) => {
+                        setTrackingFilter(e.target.value as OrderTrackingFilter);
+                        setPage(1);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                    >
+                      <option value="all">همه مرسولات</option>
+                      <option value="with_tracking">دارای کد رهگیری</option>
+                      <option value="without_tracking">بدون کد رهگیری</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(hasActiveFilters || total > 0) && !loading && !error && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.06] text-[11px] text-[#52565e] tabular-nums-fa">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    نتایج یافت‌شده:{' '}
+                    <strong className="font-semibold text-[#111315]">
+                      {toPersianDigits(total)} سفارش
+                    </strong>
+                  </span>
+                  {(activeDateBounds.fromKey || activeDateBounds.toKey) && (
+                    <span>
+                      بازه تاریخ:{' '}
+                      <strong className="font-medium text-[#111315]">
+                        {activeDateBounds.fromKey
+                          ? formatGregorianKeyToJalali(activeDateBounds.fromKey)
+                          : 'ابتدا'}{' '}
+                        تا{' '}
+                        {activeDateBounds.toKey
+                          ? formatGregorianKeyToJalali(activeDateBounds.toKey)
+                          : 'امروز'}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+                {filteredAllOrders && (
+                  <span>
+                    مجموع مبلغ سفارش‌های فیلترشده:{' '}
+                    <strong className="font-semibold text-[#111315]">
+                      {formatToman(filteredAmountSum)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </Card>
 
@@ -759,8 +1190,13 @@ export function OrdersPage() {
                 page={page}
                 totalPages={totalPages}
                 total={total}
-                pageSize={12}
+                pageSize={pageSize}
                 onPageChange={setPage}
+                pageSizeOptions={[12, 24, 50]}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
               />
             </>
           )}

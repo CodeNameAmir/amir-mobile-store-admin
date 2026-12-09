@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { RefreshCw, RotateCcw, Search, X } from 'lucide-react';
 import type { OrderReturnRecord, OrderReturnStatus } from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
@@ -13,11 +13,22 @@ import {
   toEnglishDigits,
   toPersianDigits,
 } from '../utils/formatters';
+import {
+  matchesDateRange,
+  normalizeCodeSearch,
+  normalizeSearchText,
+  paginateSlice,
+  resolveDateRangeBounds,
+  resolveRecordDate,
+  type DateRangePreset,
+} from '../utils/dateRangeFilters';
+import { collectAllPaginatedItems } from '../utils/paginatedCollector';
 import { maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { PriceInput } from '../components/ui/PriceInput';
+import { DateRangeFields } from '../components/ui/DateRangeFields';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { SwitchToggle } from '../components/ui/SwitchToggle';
 import { Pagination } from '../components/ui/Pagination';
@@ -48,10 +59,14 @@ export function ReturnsPage() {
   const [returns, setReturns] = useState<OrderReturnRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<OrderReturnStatus | 'all'>('all');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -67,25 +82,88 @@ export function ReturnsPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
-      setPage(1);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [search]);
+
+  const matchesReturnFilter = useCallback(
+    (row: OrderReturnRecord, includeDate: boolean) => {
+      const q = normalizeSearchText(debouncedSearch);
+      if (q) {
+        const codeQ = normalizeCodeSearch(debouncedSearch);
+        const orderCodeNorm = normalizeCodeSearch(row.orderCode);
+        const returnCodeNorm = normalizeCodeSearch(row.returnCode);
+        const parts: Array<string | null | undefined> = [
+          row.returnCode,
+          row.orderCode,
+          row.customerName,
+          row.customerPhone,
+          row.reason,
+          row.adminNote,
+          ...(Array.isArray(row.items) ? row.items.map((i) => `${i.nameFa} ${i.sku || ''}`) : []),
+        ];
+        const haystack = parts
+          .map((v) => normalizeSearchText(v))
+          .filter(Boolean)
+          .join(' ');
+        const matched =
+          (codeQ && (orderCodeNorm.includes(codeQ) || returnCodeNorm.includes(codeQ))) ||
+          q.split(' ').every((term) => haystack.includes(term));
+        if (!matched) return false;
+      }
+      if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+      if (includeDate && (datePreset !== 'all' || dateFrom || dateTo)) {
+        const bounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
+        if (!matchesDateRange([row.createdAt, row.updatedAt], bounds)) return false;
+      }
+      return true;
+    },
+    [debouncedSearch, statusFilter, datePreset, dateFrom, dateTo]
+  );
 
   const loadReturns = useCallback(async () => {
     setLoading(true);
     setError(null);
     setUnsupported(false);
     try {
+      const hasDateFilter = datePreset !== 'all' || Boolean(dateFrom) || Boolean(dateTo);
       const res = await adminApi.listReturns({
         search: debouncedSearch || undefined,
         status: statusFilter,
         page,
-        pageSize: 15,
+        pageSize,
       });
-      setReturns(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
+
+      const firstItems = Array.isArray(res.items) ? res.items : [];
+      const hasMismatch =
+        firstItems.length > pageSize ||
+        (res.page !== page && res.total > firstItems.length) ||
+        firstItems.some((row) => !matchesReturnFilter(row, false)) ||
+        (Boolean(debouncedSearch) && firstItems.length === 0);
+
+      if (!hasDateFilter && !hasMismatch) {
+        setReturns(firstItems);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        if (res.page !== page) setPage(res.page);
+      } else {
+        const allReturns = await collectAllPaginatedItems(
+          (p, ps) => adminApi.listReturns({ page: p, pageSize: ps }),
+          (r) => r.id || r.returnCode
+        );
+        const filtered = allReturns
+          .filter((row) => matchesReturnFilter(row, true))
+          .sort((a, b) => {
+            const ta = resolveRecordDate([a.createdAt, a.updatedAt])?.getTime() ?? 0;
+            const tb = resolveRecordDate([b.createdAt, b.updatedAt])?.getTime() ?? 0;
+            return tb - ta;
+          });
+        const paged = paginateSlice(filtered, page, pageSize);
+        setReturns(paged.items);
+        setTotal(paged.total);
+        setTotalPages(paged.totalPages);
+        if (paged.page !== page) setPage(paged.page);
+      }
     } catch (err) {
       if (isEndpointUnsupportedError(err)) {
         setUnsupported(true);
@@ -97,7 +175,7 @@ export function ReturnsPage() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusFilter, page]);
+  }, [debouncedSearch, statusFilter, datePreset, dateFrom, dateTo, page, pageSize, matchesReturnFilter]);
 
   useEffect(() => {
     void loadReturns();
@@ -170,8 +248,8 @@ export function ReturnsPage() {
       </div>
 
       <Card padding="sm">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="relative sm:col-span-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[240px]">
             <Search
               className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
               strokeWidth={1.5}
@@ -180,11 +258,28 @@ export function ReturnsPage() {
             <input
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="جستجو با کد مرجوعی، کد سفارش یا نام مشتری..."
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="جستجو با کد مرجوعی، کد سفارش، نام مشتری یا کالا"
               aria-label="جستجوی درخواست مرجوعی"
-              className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
+              className="w-full h-9 pr-9 pl-8 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="پاک کردن عبارت جستجو"
+                onClick={() => {
+                  setSearch('');
+                  setDebouncedSearch('');
+                  setPage(1);
+                }}
+                className="absolute left-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded text-[#7c818c] hover:text-[#111315]"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <select
@@ -203,6 +298,48 @@ export function ReturnsPage() {
               </option>
             ))}
           </select>
+
+          <DateRangeFields
+            preset={datePreset}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onPresetChange={(next) => {
+              setDatePreset(next);
+              if (next !== 'custom') {
+                setDateFrom('');
+                setDateTo('');
+              }
+              setPage(1);
+            }}
+            onDateFromChange={(val) => {
+              setDateFrom(val);
+              setPage(1);
+            }}
+            onDateToChange={(val) => {
+              setDateTo(val);
+              setPage(1);
+            }}
+          />
+
+          {(search.trim() || statusFilter !== 'all' || datePreset !== 'all' || dateFrom || dateTo) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearch('');
+                setDebouncedSearch('');
+                setStatusFilter('all');
+                setDatePreset('all');
+                setDateFrom('');
+                setDateTo('');
+                setPage(1);
+              }}
+              icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+            >
+              حذف فیلترها
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -317,8 +454,13 @@ export function ReturnsPage() {
               page={page}
               totalPages={totalPages}
               total={total}
-              pageSize={15}
+              pageSize={pageSize}
               onPageChange={setPage}
+              pageSizeOptions={[15, 30, 50]}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
             />
           </>
         )}

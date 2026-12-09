@@ -127,6 +127,31 @@ test('parsePaginatedResponse normalizes items and rejects malformed objects with
     () => parsePaginatedResponse({}, normalizeProduct, ['products']),
     (err: unknown) => err instanceof ApiError && err.status === 502
   );
+
+  const eighteenOrders = Array.from({ length: 18 }, (_, i) => ({
+    order_code: `AMIR-${100 + i}`,
+    status: 'paid',
+  }));
+  const page1 = parsePaginatedResponse(
+    { orders: eighteenOrders, total: 18 },
+    normalizeOrder,
+    ['orders'],
+    12,
+    1
+  );
+  const page2 = parsePaginatedResponse(
+    { orders: eighteenOrders, total: 18 },
+    normalizeOrder,
+    ['orders'],
+    12,
+    2
+  );
+  assert.equal(page1.items.length, 12);
+  assert.equal(page1.total, 18);
+  assert.equal(page1.totalPages, 2);
+  assert.equal(page2.items.length, 6);
+  assert.equal(page2.page, 2);
+  assert.equal(page2.items[0].orderCode, 'AMIR-112');
 });
 
 test('entity normalizers guarantee safe nested arrays and objects', () => {

@@ -184,6 +184,8 @@ export interface ProductListParams {
   stock?: 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
   lowStockThreshold?: number;
   sort?: 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'bestselling';
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
 }
@@ -194,6 +196,8 @@ export interface OrderListParams {
   deliverySlot?: DeliverySlot | 'all';
   shippingCarrier?: string | 'all';
   paymentMethod?: string | 'all';
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
 }
@@ -482,11 +486,19 @@ export const adminApi = {
       stock: params.stock === 'all' ? undefined : params.stock,
       lowStockThreshold: params.lowStockThreshold,
       sort: params.sort,
+      dateFrom: params.dateFrom || undefined,
+      dateTo: params.dateTo || undefined,
       page: params.page,
       pageSize: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/products${qs}`);
-    return parsePaginatedResponse(raw, normalizeProduct, ['products'], params.pageSize ?? 12);
+    return parsePaginatedResponse(
+      raw,
+      normalizeProduct,
+      ['products'],
+      params.pageSize ?? 12,
+      params.page ?? 1
+    );
   },
 
   async getProduct(id: string): Promise<{ product: Product }> {
@@ -1080,11 +1092,19 @@ export const adminApi = {
       deliverySlot: params.deliverySlot === 'all' ? undefined : params.deliverySlot,
       shippingCarrier: params.shippingCarrier === 'all' ? undefined : params.shippingCarrier,
       paymentMethod: params.paymentMethod === 'all' ? undefined : params.paymentMethod,
+      dateFrom: params.dateFrom || undefined,
+      dateTo: params.dateTo || undefined,
       page: params.page,
       pageSize: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/orders${qs}`);
-    return parsePaginatedResponse(raw, normalizeOrder, ['orders'], params.pageSize ?? 12);
+    return parsePaginatedResponse(
+      raw,
+      normalizeOrder,
+      ['orders'],
+      params.pageSize ?? 12,
+      params.page ?? 1
+    );
   },
 
   async createOrder(input: ManualOrderInput): Promise<{ order: OrderRecord }> {
@@ -1280,7 +1300,8 @@ export const adminApi = {
       raw,
       normalizeCustomerSummary,
       ['customers', 'users'],
-      params.pageSize ?? 12
+      params.pageSize ?? 12,
+      params.page ?? 1
     );
   },
 
@@ -1524,7 +1545,8 @@ export const adminApi = {
       raw,
       normalizeAuditLogEntry,
       ['auditLogs', 'logs'],
-      params.pageSize ?? 15
+      params.pageSize ?? 15,
+      params.page ?? 1
     );
   },
 
@@ -1647,7 +1669,8 @@ export const adminApi = {
       raw,
       normalizeSupportTicket,
       ['tickets', 'supportTickets'],
-      params.pageSize ?? 12
+      params.pageSize ?? 12,
+      params.page ?? 1
     );
   },
 
@@ -1729,7 +1752,8 @@ export const adminApi = {
       raw,
       normalizeProductReview,
       ['reviews', 'productReviews'],
-      params.pageSize ?? 12
+      params.pageSize ?? 12,
+      params.page ?? 1
     );
   },
 
@@ -1785,7 +1809,8 @@ export const adminApi = {
       raw,
       normalizeNewsletterSubscriber,
       ['subscribers', 'newsletterSubscribers'],
-      params.pageSize ?? 15
+      params.pageSize ?? 15,
+      params.page ?? 1
     );
   },
 
@@ -1854,7 +1879,8 @@ export const adminApi = {
       raw,
       normalizePaymentTransaction,
       ['payments', 'transactions'],
-      params.pageSize ?? 15
+      params.pageSize ?? 15,
+      params.page ?? 1
     );
   },
 
@@ -1920,7 +1946,13 @@ export const adminApi = {
       pageSize: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/returns${qs}`);
-    return parsePaginatedResponse(raw, normalizeOrderReturn, ['returns'], params.pageSize ?? 15);
+    return parsePaginatedResponse(
+      raw,
+      normalizeOrderReturn,
+      ['returns'],
+      params.pageSize ?? 15,
+      params.page ?? 1
+    );
   },
 
   async updateReturnStatus(
@@ -2226,7 +2258,8 @@ export const adminApi = {
       raw,
       normalizeImeiDevice,
       ['devices', 'imeis', 'productDevices'],
-      params.pageSize ?? 20
+      params.pageSize ?? 20,
+      params.page ?? 1
     );
   },
 
@@ -2306,7 +2339,8 @@ export const adminApi = {
           raw,
           normalizeProductQuestion,
           ['questions', 'productQuestions', 'product_questions', 'qa'],
-          params.pageSize ?? 15
+          params.pageSize ?? 15,
+          params.page ?? 1
         );
       } catch (err) {
         lastError = err;
@@ -2763,7 +2797,8 @@ export const adminApi = {
       raw,
       normalizeBackInStockSubscription,
       ['subscriptions', 'notifications', 'stockNotifications', 'alerts'],
-      params.pageSize ?? 20
+      params.pageSize ?? 20,
+      params.page ?? 1
     );
   },
 

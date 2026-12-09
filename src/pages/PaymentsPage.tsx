@@ -7,6 +7,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  X,
 } from 'lucide-react';
 import type {
   PaymentReconciliationStatus,
@@ -28,10 +29,21 @@ import {
   RECONCILIATION_LABELS,
   toEnglishDigits,
 } from '../utils/formatters';
+import {
+  matchesDateRange,
+  normalizeCodeSearch,
+  normalizeSearchText,
+  paginateSlice,
+  resolveDateRangeBounds,
+  resolveRecordDate,
+  type DateRangePreset,
+} from '../utils/dateRangeFilters';
+import { collectAllPaginatedItems } from '../utils/paginatedCollector';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { PriceInput } from '../components/ui/PriceInput';
+import { DateRangeFields } from '../components/ui/DateRangeFields';
 import { StatusTag } from '../components/ui/StatusBadge';
 import { Pagination } from '../components/ui/Pagination';
 import {
@@ -68,11 +80,15 @@ export function PaymentsPage() {
   const [payments, setPayments] = useState<PaymentTransaction[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<PaymentTransactionStatus | 'all'>('all');
   const [reconFilter, setReconFilter] = useState<PaymentReconciliationStatus | 'all'>('all');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -89,26 +105,80 @@ export function PaymentsPage() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
-      setPage(1);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [search]);
+
+  const matchesPaymentFilter = useCallback(
+    (tx: PaymentTransaction, includeDate: boolean) => {
+      const q = normalizeSearchText(debouncedSearch);
+      if (q) {
+        const codeQ = normalizeCodeSearch(debouncedSearch);
+        const orderCodeNorm = normalizeCodeSearch(tx.orderCode);
+        const haystack = [tx.orderCode, tx.gateway, tx.authority, tx.shaparakRef, tx.id]
+          .map((v) => normalizeSearchText(v))
+          .filter(Boolean)
+          .join(' ');
+        const matched =
+          (codeQ && orderCodeNorm.includes(codeQ)) ||
+          q.split(' ').every((term) => haystack.includes(term));
+        if (!matched) return false;
+      }
+      if (statusFilter !== 'all' && tx.status !== statusFilter) return false;
+      if (reconFilter !== 'all' && tx.reconciliationStatus !== reconFilter) return false;
+      if (includeDate && (datePreset !== 'all' || dateFrom || dateTo)) {
+        const bounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
+        if (!matchesDateRange([tx.createdAt, tx.verifiedAt], bounds)) return false;
+      }
+      return true;
+    },
+    [debouncedSearch, statusFilter, reconFilter, datePreset, dateFrom, dateTo]
+  );
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
     setError(null);
     setUnsupported(false);
     try {
+      const hasDateFilter = datePreset !== 'all' || Boolean(dateFrom) || Boolean(dateTo);
       const res = await adminApi.listPayments({
         search: debouncedSearch || undefined,
         status: statusFilter,
         reconciliationStatus: reconFilter,
         page,
-        pageSize: 15,
+        pageSize,
       });
-      setPayments(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
+
+      const firstItems = Array.isArray(res.items) ? res.items : [];
+      const hasMismatch =
+        firstItems.length > pageSize ||
+        (res.page !== page && res.total > firstItems.length) ||
+        firstItems.some((tx) => !matchesPaymentFilter(tx, false)) ||
+        (Boolean(debouncedSearch) && firstItems.length === 0);
+
+      if (!hasDateFilter && !hasMismatch) {
+        setPayments(firstItems);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+        if (res.page !== page) setPage(res.page);
+      } else {
+        const allTx = await collectAllPaginatedItems(
+          (p, ps) => adminApi.listPayments({ page: p, pageSize: ps }),
+          (tx) => tx.id || tx.orderCode
+        );
+        const filtered = allTx
+          .filter((tx) => matchesPaymentFilter(tx, true))
+          .sort((a, b) => {
+            const ta = resolveRecordDate([a.createdAt, a.verifiedAt])?.getTime() ?? 0;
+            const tb = resolveRecordDate([b.createdAt, b.verifiedAt])?.getTime() ?? 0;
+            return tb - ta;
+          });
+        const paged = paginateSlice(filtered, page, pageSize);
+        setPayments(paged.items);
+        setTotal(paged.total);
+        setTotalPages(paged.totalPages);
+        if (paged.page !== page) setPage(paged.page);
+      }
     } catch (err) {
       if (isEndpointUnsupportedError(err)) {
         setUnsupported(true);
@@ -120,7 +190,17 @@ export function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusFilter, reconFilter, page]);
+  }, [
+    debouncedSearch,
+    statusFilter,
+    reconFilter,
+    datePreset,
+    dateFrom,
+    dateTo,
+    page,
+    pageSize,
+    matchesPaymentFilter,
+  ]);
 
   useEffect(() => {
     void loadPayments();
@@ -303,56 +383,123 @@ export function PaymentsPage() {
       </div>
 
       <Card padding="sm">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="relative lg:col-span-2">
-            <Search
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
-              strokeWidth={1.5}
-              aria-hidden="true"
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[240px]">
+              <Search
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="جستجو با کد سفارش، کد شاپرک، درگاه یا Authority"
+                aria-label="جستجوی تراکنش پرداخت"
+                className="w-full h-9 pr-9 pl-8 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="پاک کردن عبارت جستجو"
+                  onClick={() => {
+                    setSearch('');
+                    setDebouncedSearch('');
+                    setPage(1);
+                  }}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded text-[#7c818c] hover:text-[#111315]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="فیلتر وضعیت تراکنش"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as PaymentTransactionStatus | 'all');
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه وضعیت‌های پرداخت</option>
+              {(Object.keys(PAYMENT_TX_STATUS_LABELS) as PaymentTransactionStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {PAYMENT_TX_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="فیلتر وضعیت مغایرت‌گیری"
+              value={reconFilter}
+              onChange={(e) => {
+                setReconFilter(e.target.value as PaymentReconciliationStatus | 'all');
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه وضعیت‌های مغایرت</option>
+              {(Object.keys(RECONCILIATION_LABELS) as PaymentReconciliationStatus[]).map((rc) => (
+                <option key={rc} value={rc}>
+                  {RECONCILIATION_LABELS[rc]}
+                </option>
+              ))}
+            </select>
+
+            <DateRangeFields
+              preset={datePreset}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              onPresetChange={(next) => {
+                setDatePreset(next);
+                if (next !== 'custom') {
+                  setDateFrom('');
+                  setDateTo('');
+                }
+                setPage(1);
+              }}
+              onDateFromChange={(val) => {
+                setDateFrom(val);
+                setPage(1);
+              }}
+              onDateToChange={(val) => {
+                setDateTo(val);
+                setPage(1);
+              }}
             />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="جستجو با کد سفارش، کد شاپرک یا Authority..."
-              aria-label="جستجوی تراکنش پرداخت"
-              className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
-            />
+
+            {(search.trim() ||
+              statusFilter !== 'all' ||
+              reconFilter !== 'all' ||
+              datePreset !== 'all' ||
+              dateFrom ||
+              dateTo) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearch('');
+                  setDebouncedSearch('');
+                  setStatusFilter('all');
+                  setReconFilter('all');
+                  setDatePreset('all');
+                  setDateFrom('');
+                  setDateTo('');
+                  setPage(1);
+                }}
+                icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                حذف فیلترها
+              </Button>
+            )}
           </div>
-
-          <select
-            aria-label="فیلتر وضعیت تراکنش"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as PaymentTransactionStatus | 'all');
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="all">همه وضعیت‌های پرداخت</option>
-            {(Object.keys(PAYMENT_TX_STATUS_LABELS) as PaymentTransactionStatus[]).map((st) => (
-              <option key={st} value={st}>
-                {PAYMENT_TX_STATUS_LABELS[st]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="فیلتر وضعیت مغایرت‌گیری"
-            value={reconFilter}
-            onChange={(e) => {
-              setReconFilter(e.target.value as PaymentReconciliationStatus | 'all');
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="all">همه وضعیت‌های مغایرت</option>
-            {(Object.keys(RECONCILIATION_LABELS) as PaymentReconciliationStatus[]).map((rc) => (
-              <option key={rc} value={rc}>
-                {RECONCILIATION_LABELS[rc]}
-              </option>
-            ))}
-          </select>
         </div>
       </Card>
 
@@ -492,8 +639,13 @@ export function PaymentsPage() {
               page={page}
               totalPages={totalPages}
               total={total}
-              pageSize={15}
+              pageSize={pageSize}
+              pageSizeOptions={[15, 30, 50]}
               onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
             />
           </>
         )}

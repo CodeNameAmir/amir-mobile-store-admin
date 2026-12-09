@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Download,
   Edit3,
   Eye,
@@ -10,8 +12,11 @@ import {
   Percent,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -27,6 +32,7 @@ import { adminApi } from '../services/adminApi';
 import {
   fetchWithDedupe,
   getCachedValue,
+  invalidateCachePrefix,
   setCachedValue,
 } from '../services/adminCache';
 import { ApiError, isEndpointUnsupportedError } from '../services/apiClient';
@@ -44,6 +50,21 @@ import {
   toEnglishDigits,
   toPersianDigits,
 } from '../utils/formatters';
+import {
+  filterAndSortProducts,
+  matchesProductFilters,
+  type ProductDealFilter,
+  type ProductPublishFilter,
+  type ProductSortFilter,
+  type ProductStockFilter,
+} from '../utils/productFilters';
+import {
+  formatGregorianKeyToJalali,
+  paginateSlice,
+  resolveDateRangeBounds,
+  type DateRangePreset,
+} from '../utils/dateRangeFilters';
+import { collectAllPaginatedItems } from '../utils/paginatedCollector';
 import { buildPriceDropEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -57,8 +78,8 @@ import { EmptyState, ErrorState, LoadingSkeleton } from '../components/ui/StateV
 import { QuickEditProductModal } from '../components/products/QuickEditProductModal';
 import { ProductDetailDrawer } from '../components/products/ProductDetailDrawer';
 
-type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
-type SortFilter = 'newest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'bestselling';
+type StockFilter = ProductStockFilter;
+type SortFilter = ProductSortFilter;
 
 export function ProductsPage() {
   const { searchParams, navigate } = useRouter();
@@ -71,8 +92,18 @@ export function ProductsPage() {
   const [category, setCategory] = useState<ProductCategoryId | 'all'>('all');
   const [brand, setBrand] = useState<BrandId | 'all'>('all');
   const [stock, setStock] = useState<StockFilter>('all');
+  const [publishFilter, setPublishFilter] = useState<ProductPublishFilter>('all');
+  const [dealFilter, setDealFilter] = useState<ProductDealFilter>('all');
+  const [minPrice, setMinPrice] = useState<number | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [sort, setSort] = useState<SortFilter>('newest');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
 
   const [items, setItems] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
@@ -128,9 +159,37 @@ export function ProductsPage() {
 
   const loadProducts = useCallback(
     async (forceRefresh = false) => {
-      const cacheKey = `products:list:${debouncedSearch.trim()}:${category}:${brand}:${stock}:${sort}:${page}:${preferences.lowStockThreshold}`;
+      if (forceRefresh) {
+        invalidateCachePrefix('products:');
+      }
+
+      const effectiveBounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
+      const cacheKey = [
+        'products:list',
+        debouncedSearch.trim(),
+        category,
+        brand,
+        stock,
+        publishFilter,
+        dealFilter,
+        minPrice ?? '',
+        maxPrice ?? '',
+        datePreset,
+        effectiveBounds.fromKey ?? '',
+        effectiveBounds.toKey ?? '',
+        sort,
+        page,
+        pageSize,
+        preferences.lowStockThreshold,
+      ].join(':');
+
       const cached = !forceRefresh
-        ? getCachedValue<{ items: Product[]; total: number; totalPages: number }>(cacheKey)
+        ? getCachedValue<{
+            items: Product[];
+            total: number;
+            totalPages: number;
+            page: number;
+          }>(cacheKey)
         : null;
 
       if (cached) {
@@ -146,21 +205,104 @@ export function ProductsPage() {
       }
 
       try {
-        const res = await fetchWithDedupe(cacheKey, () =>
-          adminApi.listProducts({
+        const res = await fetchWithDedupe(cacheKey, async () => {
+          const hasClientOnlyFilter =
+            publishFilter !== 'all' ||
+            dealFilter !== 'all' ||
+            (minPrice !== null && minPrice > 0) ||
+            (maxPrice !== null && maxPrice > 0) ||
+            datePreset !== 'all' ||
+            Boolean(dateFrom) ||
+            Boolean(dateTo);
+
+          const firstRes = await adminApi.listProducts({
             search: debouncedSearch.trim() || undefined,
             category,
             brand,
             stock,
             lowStockThreshold: preferences.lowStockThreshold,
             sort,
+            dateFrom: effectiveBounds.fromKey || undefined,
+            dateTo: effectiveBounds.toKey || undefined,
             page,
-            pageSize: 12,
-          })
-        );
+            pageSize,
+          });
+
+          const firstItems = Array.isArray(firstRes.items) ? firstRes.items : [];
+
+          const isSortViolated = (() => {
+            if (firstItems.length < 2) return false;
+            if (sort === 'price_asc') {
+              return firstItems.some((p, i) => i > 0 && p.price < firstItems[i - 1].price);
+            }
+            if (sort === 'price_desc') {
+              return firstItems.some((p, i) => i > 0 && p.price > firstItems[i - 1].price);
+            }
+            if (sort === 'stock_asc') {
+              return firstItems.some(
+                (p, i) =>
+                  i > 0 &&
+                  (p.inStock ? p.stockCount : 0) <
+                    (firstItems[i - 1].inStock ? firstItems[i - 1].stockCount : 0)
+              );
+            }
+            return false;
+          })();
+
+          const hasServerMismatch =
+            firstItems.length > pageSize ||
+            (firstRes.page !== page && firstRes.total > firstItems.length) ||
+            isSortViolated ||
+            firstItems.some(
+              (p) =>
+                !matchesProductFilters(p, {
+                  search: debouncedSearch.trim(),
+                  category,
+                  brand,
+                  stock,
+                  lowStockThreshold: preferences.lowStockThreshold,
+                })
+            );
+
+          const shouldVerifyEmptySearch =
+            Boolean(debouncedSearch.trim()) && firstItems.length === 0;
+
+          if (!hasClientOnlyFilter && !hasServerMismatch && !shouldVerifyEmptySearch) {
+            return firstRes;
+          }
+
+          const allProducts = await fetchWithDedupe('products:snapshot:all', () =>
+            collectAllPaginatedItems(
+              (p, ps) => adminApi.listProducts({ page: p, pageSize: ps }),
+              (p) => p.id || p.slug || ''
+            )
+          );
+
+          const filtered = filterAndSortProducts(allProducts, {
+            search: debouncedSearch.trim(),
+            category,
+            brand,
+            stock,
+            lowStockThreshold: preferences.lowStockThreshold,
+            publishStatus: publishFilter,
+            dealFilter,
+            minPrice,
+            maxPrice,
+            datePreset,
+            dateFrom,
+            dateTo,
+            sort,
+          });
+
+          return paginateSlice(filtered, page, pageSize);
+        });
+
         setItems(Array.isArray(res.items) ? res.items : []);
         setTotal(res.total);
         setTotalPages(res.totalPages);
+        if (res.page !== page) {
+          setPage(res.page);
+        }
       } catch (err) {
         if (!cached) {
           setError(err instanceof ApiError ? err.message : 'خطا در دریافت لیست محصولات.');
@@ -169,7 +311,23 @@ export function ProductsPage() {
         setLoading(false);
       }
     },
-    [debouncedSearch, category, brand, stock, sort, page, preferences.lowStockThreshold]
+    [
+      debouncedSearch,
+      category,
+      brand,
+      stock,
+      publishFilter,
+      dealFilter,
+      minPrice,
+      maxPrice,
+      datePreset,
+      dateFrom,
+      dateTo,
+      sort,
+      page,
+      pageSize,
+      preferences.lowStockThreshold,
+    ]
   );
 
   useEffect(() => {
@@ -420,96 +578,340 @@ export function ProductsPage() {
 
       {/* Filters Toolbar */}
       <Card padding="sm">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-          <div className="relative lg:col-span-2">
-            <Search
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[240px]">
+              <Search
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="جستجو با نام فارسی، انگلیسی، مدل، شناسه یا کد SKU تنوع"
+                aria-label="جستجوی محصول"
+                className="w-full h-9 pr-9 pl-8 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="پاک کردن عبارت جستجو"
+                  onClick={() => {
+                    setSearch('');
+                    setDebouncedSearch('');
+                    setPage(1);
+                  }}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded text-[#7c818c] hover:text-[#111315]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="فیلتر دسته‌بندی"
+              value={category}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setCategory(e.target.value as ProductCategoryId | 'all');
                 setPage(1);
               }}
-              placeholder="جستجو با نام فارسی، انگلیسی یا شناسه"
-              aria-label="جستجوی محصول"
-              className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
-            />
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه دسته‌بندی‌ها</option>
+              {(categoriesList.length > 0
+                ? categoriesList.map((c) => ({ value: c.slug, label: c.label }))
+                : Object.entries(CATEGORY_LABELS).map(([k, label]) => ({ value: k, label }))
+              ).map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="فیلتر برند"
+              value={brand}
+              onChange={(e) => {
+                setBrand(e.target.value as BrandId | 'all');
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه برندها</option>
+              {(brandsList.length > 0
+                ? brandsList.map((b) => ({ value: b.name, label: b.labelFa || b.name }))
+                : BRAND_OPTIONS.map((b) => ({ value: b, label: b }))
+              ).map((b) => (
+                <option key={b.value} value={b.value}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="فیلتر موجودی"
+              value={stock}
+              onChange={(e) => {
+                setStock(e.target.value as StockFilter);
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه وضعیت‌های موجودی</option>
+              <option value="in_stock">موجود</option>
+              <option value="low_stock">کم‌موجود</option>
+              <option value="out_of_stock">ناموجود</option>
+            </select>
+
+            <select
+              aria-label="فیلتر وضعیت انتشار"
+              value={publishFilter}
+              onChange={(e) => {
+                setPublishFilter(e.target.value as ProductPublishFilter);
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="all">همه وضعیت‌های انتشار</option>
+              <option value="published">منتشرشده</option>
+              <option value="draft">پیش‌نویس</option>
+            </select>
+
+            <select
+              aria-label="مرتب‌سازی محصولات"
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value as SortFilter);
+                setPage(1);
+              }}
+              className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            >
+              <option value="newest">جدیدترین</option>
+              <option value="bestselling">پرفروش‌ترین</option>
+              <option value="price_asc">ارزان‌ترین</option>
+              <option value="price_desc">گران‌ترین</option>
+              <option value="stock_asc">کمترین موجودی</option>
+            </select>
+
+            {(() => {
+              const extraCount =
+                (dealFilter !== 'all' ? 1 : 0) +
+                (minPrice !== null && minPrice > 0 ? 1 : 0) +
+                (maxPrice !== null && maxPrice > 0 ? 1 : 0) +
+                (datePreset !== 'all' || dateFrom || dateTo ? 1 : 0);
+              const anyActive =
+                Boolean(search.trim()) ||
+                category !== 'all' ||
+                brand !== 'all' ||
+                stock !== 'all' ||
+                publishFilter !== 'all' ||
+                sort !== 'newest' ||
+                extraCount > 0;
+              return (
+                <>
+                  <Button
+                    type="button"
+                    variant={advancedOpen || extraCount > 0 ? 'secondary' : 'outline'}
+                    size="sm"
+                    onClick={() => setAdvancedOpen((prev) => !prev)}
+                    icon={
+                      <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    }
+                  >
+                    <span>
+                      فیلترهای بیشتر
+                      {extraCount > 0 ? ` (${toPersianDigits(extraCount)})` : ''}
+                    </span>
+                    {advancedOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                  </Button>
+
+                  {anyActive && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setSearch('');
+                        setDebouncedSearch('');
+                        setCategory('all');
+                        setBrand('all');
+                        setStock('all');
+                        setPublishFilter('all');
+                        setDealFilter('all');
+                        setMinPrice(null);
+                        setMaxPrice(null);
+                        setDatePreset('all');
+                        setDateFrom('');
+                        setDateTo('');
+                        setSort('newest');
+                        setPage(1);
+                      }}
+                      icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+                    >
+                      حذف فیلترها
+                    </Button>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
-          <select
-            aria-label="فیلتر دسته‌بندی"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as ProductCategoryId | 'all');
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="all">همه دسته‌بندی‌ها</option>
-            {(categoriesList.length > 0
-              ? categoriesList.map((c) => ({ value: c.slug, label: c.label }))
-              : Object.entries(CATEGORY_LABELS).map(([k, label]) => ({ value: k, label }))
-            ).map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+          {advancedOpen && (
+            <div className="pt-3 border-t border-black/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div>
+                <label
+                  htmlFor="prod-deal-filter"
+                  className="block text-[11px] font-medium text-[#52565e] mb-1"
+                >
+                  برچسب و پیشنهاد ویژه
+                </label>
+                <select
+                  id="prod-deal-filter"
+                  value={dealFilter}
+                  onChange={(e) => {
+                    setDealFilter(e.target.value as ProductDealFilter);
+                    setPage(1);
+                  }}
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                >
+                  <option value="all">همه محصولات</option>
+                  <option value="discounted">دارای تخفیف</option>
+                  <option value="featured_deal">پیشنهاد شگفت‌انگیز</option>
+                  <option value="featured">برگزیده صفحه اصلی</option>
+                  <option value="popular">محبوب‌ترین‌ها</option>
+                </select>
+              </div>
 
-          <select
-            aria-label="فیلتر برند"
-            value={brand}
-            onChange={(e) => {
-              setBrand(e.target.value as BrandId | 'all');
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="all">همه برندها</option>
-            {(brandsList.length > 0
-              ? brandsList.map((b) => ({ value: b.name, label: b.labelFa || b.name }))
-              : BRAND_OPTIONS.map((b) => ({ value: b, label: b }))
-            ).map((b) => (
-              <option key={b.value} value={b.value}>
-                {b.label}
-              </option>
-            ))}
-          </select>
+              <div>
+                <label
+                  htmlFor="prod-min-price"
+                  className="block text-[11px] font-medium text-[#52565e] mb-1"
+                >
+                  حداقل قیمت (تومان)
+                </label>
+                <PriceInput
+                  id="prod-min-price"
+                  value={minPrice}
+                  onChange={(val) => {
+                    setMinPrice(val);
+                    setPage(1);
+                  }}
+                  placeholder="مثلاً ۵٬۰۰۰٬۰۰۰"
+                />
+              </div>
 
-          <select
-            aria-label="فیلتر موجودی"
-            value={stock}
-            onChange={(e) => {
-              setStock(e.target.value as StockFilter);
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="all">همه وضعیت‌ها</option>
-            <option value="in_stock">موجود</option>
-            <option value="low_stock">کم‌موجود</option>
-            <option value="out_of_stock">ناموجود</option>
-          </select>
+              <div>
+                <label
+                  htmlFor="prod-max-price"
+                  className="block text-[11px] font-medium text-[#52565e] mb-1"
+                >
+                  حداکثر قیمت (تومان)
+                </label>
+                <PriceInput
+                  id="prod-max-price"
+                  value={maxPrice}
+                  onChange={(val) => {
+                    setMaxPrice(val);
+                    setPage(1);
+                  }}
+                  placeholder="مثلاً ۱۵۰٬۰۰۰٬۰۰۰"
+                />
+              </div>
 
-          <select
-            aria-label="مرتب‌سازی محصولات"
-            value={sort}
-            onChange={(e) => {
-              setSort(e.target.value as SortFilter);
-              setPage(1);
-            }}
-            className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
-          >
-            <option value="newest">جدیدترین</option>
-            <option value="bestselling">پرفروش‌ترین</option>
-            <option value="price_asc">ارزان‌ترین</option>
-            <option value="price_desc">گران‌ترین</option>
-            <option value="stock_asc">کمترین موجودی</option>
-          </select>
+              <div className="sm:col-span-2 lg:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label
+                    htmlFor="prod-date-preset"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    بازه زمانی ثبت
+                  </label>
+                  <select
+                    id="prod-date-preset"
+                    value={datePreset}
+                    onChange={(e) => {
+                      const next = e.target.value as DateRangePreset;
+                      setDatePreset(next);
+                      if (next !== 'custom') {
+                        setDateFrom('');
+                        setDateTo('');
+                      }
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  >
+                    <option value="all">همه زمان‌ها</option>
+                    <option value="today">امروز</option>
+                    <option value="yesterday">دیروز</option>
+                    <option value="last_7_days">۷ روز اخیر</option>
+                    <option value="last_30_days">۳۰ روز اخیر</option>
+                    <option value="this_month">این ماه (شمسی)</option>
+                    <option value="prev_month">ماه گذشته (شمسی)</option>
+                    <option value="custom">بازه دلخواه</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prod-date-from"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    از تاریخ
+                  </label>
+                  <input
+                    id="prod-date-from"
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => {
+                      setDateFrom(e.target.value);
+                      setDatePreset('custom');
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-2 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  />
+                  {dateFrom && (
+                    <p className="mt-1 text-[10px] text-[#52565e] tabular-nums-fa">
+                      {formatGregorianKeyToJalali(dateFrom)}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prod-date-to"
+                    className="block text-[11px] font-medium text-[#52565e] mb-1"
+                  >
+                    تا تاریخ
+                  </label>
+                  <input
+                    id="prod-date-to"
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => {
+                      setDateTo(e.target.value);
+                      setDatePreset('custom');
+                      setPage(1);
+                    }}
+                    className="w-full h-9 px-2 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  />
+                  {dateTo && (
+                    <p className="mt-1 text-[10px] text-[#52565e] tabular-nums-fa">
+                      {formatGregorianKeyToJalali(dateTo)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -748,8 +1150,13 @@ export function ProductsPage() {
               page={page}
               totalPages={totalPages}
               total={total}
-              pageSize={12}
+              pageSize={pageSize}
               onPageChange={setPage}
+              pageSizeOptions={[12, 24, 48]}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
             />
           </>
         )}

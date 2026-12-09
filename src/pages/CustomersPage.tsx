@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Eye, EyeOff, Lock, Search } from 'lucide-react';
+import { Download, Eye, EyeOff, Lock, RotateCcw, Search, X } from 'lucide-react';
 import type {
   AdminCustomerDetail,
   AdminCustomerSummary,
@@ -21,16 +21,29 @@ import {
   toPersianDigits,
   USER_ROLE_LABELS,
 } from '../utils/formatters';
+import {
+  matchesDateRange,
+  normalizeSearchText,
+  paginateSlice,
+  resolveDateRangeBounds,
+  resolveRecordDate,
+  type DateRangePreset,
+} from '../utils/dateRangeFilters';
+import { collectAllPaginatedItems } from '../utils/paginatedCollector';
 import { buildCustomersCsv, classifyCustomerSegment } from '../utils/crmAndSla';
 import { maskEmail, maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { DateRangeFields } from '../components/ui/DateRangeFields';
 import { Pagination } from '../components/ui/Pagination';
 import { RoleTag, StatusTag } from '../components/ui/StatusBadge';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/ui/StateViews';
 import { CustomerDetailDrawer } from '../components/customers/CustomerDetailDrawer';
 import { RbacRolesPanel } from '../components/rbac/RbacRolesPanel';
+
+type CustomerStatusFilter = 'all' | 'active' | 'blocked' | 'vip' | 'with_orders' | 'no_orders';
+type CustomerSortOption = 'newest' | 'spent_desc' | 'orders_desc' | 'name_asc';
 
 export function CustomersPage() {
   const { user: currentAdmin, preferences, can, canViewFullPii } = useAuth();
@@ -40,7 +53,13 @@ export function CustomersPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('search') || '');
   const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>('all');
+  const [sortBy, setSortBy] = useState<CustomerSortOption>('newest');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
   const [revealPii, setRevealPii] = useState(false);
 
   const [items, setItems] = useState<AdminCustomerSummary[]>([]);
@@ -93,9 +112,53 @@ export function CustomersPage() {
       .catch(() => setAvailableRoles([]));
   }, []);
 
+  const matchesCustomerFilter = useCallback(
+    (c: AdminCustomerSummary, includeExtended: boolean) => {
+      const q = normalizeSearchText(debouncedSearch);
+      if (q) {
+        const cleanHandle = c.username ? `@${c.username}` : '';
+        const phoneDigits = toEnglishDigits(c.phone || '').replace(/\D/g, '');
+        const haystack = [c.fullName, c.username, cleanHandle, c.email, c.phone, phoneDigits, c.internalNote]
+          .map((v) => normalizeSearchText(v))
+          .filter(Boolean)
+          .join(' ');
+        const qDigits = toEnglishDigits(debouncedSearch).replace(/\D/g, '');
+        const matched =
+          (qDigits.length >= 4 && phoneDigits.includes(qDigits)) ||
+          q.split(' ').every((term) => haystack.includes(term));
+        if (!matched) return false;
+      }
+
+      if (roleFilter !== 'all' && c.role !== roleFilter) return false;
+
+      if (includeExtended) {
+        if (statusFilter === 'blocked' && !c.isBlocked) return false;
+        if (statusFilter === 'active' && (c.isBlocked || c.isActive === false)) return false;
+        if (statusFilter === 'vip' && classifyCustomerSegment(c).key !== 'vip') return false;
+        if (statusFilter === 'with_orders' && (c.ordersCount || 0) <= 0) return false;
+        if (statusFilter === 'no_orders' && (c.ordersCount || 0) > 0) return false;
+
+        if (datePreset !== 'all' || dateFrom || dateTo) {
+          const bounds = resolveDateRangeBounds(datePreset, dateFrom, dateTo);
+          if (!matchesDateRange([c.createdAt, c.lastLoginAt], bounds)) return false;
+        }
+      }
+
+      return true;
+    },
+    [debouncedSearch, roleFilter, statusFilter, datePreset, dateFrom, dateTo]
+  );
+
   const loadCustomers = useCallback(
     async (forceRefresh = false) => {
-      const cacheKey = `customers:${debouncedSearch.trim()}:${roleFilter}:${page}`;
+      const hasClientOnlyFilter =
+        statusFilter !== 'all' ||
+        sortBy !== 'newest' ||
+        datePreset !== 'all' ||
+        Boolean(dateFrom) ||
+        Boolean(dateTo);
+
+      const cacheKey = `customers:${debouncedSearch.trim()}:${roleFilter}:${statusFilter}:${sortBy}:${datePreset}:${dateFrom}:${dateTo}:${page}:${pageSize}`;
       const cached = !forceRefresh
         ? getCachedValue<{
             items: AdminCustomerSummary[];
@@ -122,12 +185,48 @@ export function CustomersPage() {
             search: debouncedSearch.trim() || undefined,
             role: roleFilter,
             page,
-            pageSize: 12,
+            pageSize,
           })
         );
-        setItems(Array.isArray(res.items) ? res.items : []);
-        setTotal(res.total);
-        setTotalPages(res.totalPages);
+        const firstItems = Array.isArray(res.items) ? res.items : [];
+        const hasMismatch =
+          firstItems.length > pageSize ||
+          (res.page !== page && res.total > firstItems.length) ||
+          firstItems.some((row) => !matchesCustomerFilter(row, false)) ||
+          (Boolean(debouncedSearch.trim()) && firstItems.length === 0);
+
+        if (!hasClientOnlyFilter && !hasMismatch) {
+          setItems(firstItems);
+          setTotal(res.total);
+          setTotalPages(res.totalPages);
+          if (res.page !== page) setPage(res.page);
+        } else {
+          const allCustomers = await collectAllPaginatedItems(
+            (p, ps) => adminApi.listCustomers({ page: p, pageSize: ps }),
+            (row) => row.id
+          );
+          const filtered = allCustomers
+            .filter((row) => matchesCustomerFilter(row, true))
+            .sort((a, b) => {
+              if (sortBy === 'spent_desc') {
+                return (b.totalSpent || 0) - (a.totalSpent || 0);
+              }
+              if (sortBy === 'orders_desc') {
+                return (b.ordersCount || 0) - (a.ordersCount || 0);
+              }
+              if (sortBy === 'name_asc') {
+                return (a.fullName || '').localeCompare(b.fullName || '', 'fa');
+              }
+              const ta = resolveRecordDate([a.createdAt, a.lastLoginAt])?.getTime() ?? 0;
+              const tb = resolveRecordDate([b.createdAt, b.lastLoginAt])?.getTime() ?? 0;
+              return tb - ta;
+            });
+          const sliced = paginateSlice(filtered, page, pageSize);
+          setItems(sliced.items);
+          setTotal(sliced.total);
+          setTotalPages(sliced.totalPages);
+          if (sliced.page !== page) setPage(sliced.page);
+        }
       } catch (err) {
         if (!cached) {
           setError(err instanceof ApiError ? err.message : 'خطا در دریافت لیست کاربران.');
@@ -136,7 +235,18 @@ export function CustomersPage() {
         setLoading(false);
       }
     },
-    [debouncedSearch, roleFilter, page]
+    [
+      debouncedSearch,
+      roleFilter,
+      statusFilter,
+      sortBy,
+      datePreset,
+      dateFrom,
+      dateTo,
+      page,
+      pageSize,
+      matchesCustomerFilter,
+    ]
   );
 
   useEffect(() => {
@@ -343,6 +453,27 @@ export function CustomersPage() {
 
   const safeItems = Array.isArray(items) ? items : [];
   const showFullPii = canViewFullPii && revealPii;
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      roleFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      sortBy !== 'newest' ||
+      datePreset !== 'all' ||
+      dateFrom ||
+      dateTo
+  );
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setRoleFilter('all');
+    setStatusFilter('all');
+    setSortBy('newest');
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  };
 
   const handleExportCustomersCsv = () => {
     const csv = buildCustomersCsv(safeItems, showFullPii);
@@ -406,54 +537,140 @@ export function CustomersPage() {
       </div>
 
       <Card padding="sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[240px] max-w-md">
-            <Search
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="جستجو با نام، نام کاربری، ایمیل یا شماره موبایل"
-              aria-label="جستجوی کاربر"
-              className="w-full h-9 pr-9 pl-3 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
-            />
-          </div>
-
-          <div
-            className="flex items-center gap-1 p-1 rounded-lg bg-[#f1f2f4] border border-black/[0.06]"
-            role="group"
-            aria-label="فیلتر نقش کاربر"
-          >
-            {(
-              [
-                ['all', 'همه کاربران'],
-                ['customer', 'مشتریان'],
-                ['admin', 'مدیران سیستم'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setRoleFilter(key);
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[240px] max-w-md">
+              <Search
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#7c818c]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
                   setPage(1);
                 }}
-                className={`px-3 h-7 rounded-md text-xs transition-colors duration-150 whitespace-nowrap ${
-                  roleFilter === key
-                    ? 'bg-white text-[#111315] shadow-[0_1px_2px_rgba(17,19,21,0.06)] font-semibold'
-                    : 'text-[#52565e] hover:text-[#111315] font-medium'
-                }`}
+                placeholder="جستجو با نام، نام کاربری، ایمیل یا شماره موبایل"
+                aria-label="جستجوی کاربر"
+                className="w-full h-9 pr-9 pl-8 rounded-lg border border-black/[0.14] bg-[#f6f6f7] text-xs text-[#111315] placeholder:text-[#7c818c] focus:bg-white focus:outline-none focus:border-[#0f49bd]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="پاک کردن عبارت جستجو"
+                  onClick={() => {
+                    setSearch('');
+                    setDebouncedSearch('');
+                    setPage(1);
+                  }}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#7c818c] hover:text-[#111315]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <div
+              className="flex items-center gap-1 p-1 rounded-lg bg-[#f1f2f4] border border-black/[0.06]"
+              role="group"
+              aria-label="فیلتر نقش کاربر"
+            >
+              {(
+                [
+                  ['all', 'همه کاربران'],
+                  ['customer', 'مشتریان'],
+                  ['admin', 'مدیران سیستم'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setRoleFilter(key);
+                    setPage(1);
+                  }}
+                  className={`px-3 h-7 rounded-md text-xs transition-colors duration-150 whitespace-nowrap ${
+                    roleFilter === key
+                      ? 'bg-white text-[#111315] shadow-[0_1px_2px_rgba(17,19,21,0.06)] font-semibold'
+                      : 'text-[#52565e] hover:text-[#111315] font-medium'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-start justify-between gap-3 pt-2 border-t border-black/[0.06]">
+            <div className="flex flex-wrap items-start gap-2.5">
+              <select
+                aria-label="فیلتر وضعیت و سگمنت کاربر"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as CustomerStatusFilter);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               >
-                {label}
-              </button>
-            ))}
+                <option value="all">همه سگمنت‌ها و وضعیت‌ها</option>
+                <option value="active">فقط حساب‌های فعال</option>
+                <option value="blocked">کاربران مسدود شده</option>
+                <option value="vip">مشتریان وفادار (VIP)</option>
+                <option value="with_orders">دارای سابقه خرید</option>
+                <option value="no_orders">بدون خرید</option>
+              </select>
+
+              <select
+                aria-label="مرتب‌سازی کاربران"
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value as CustomerSortOption);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              >
+                <option value="newest">جدیدترین کاربران</option>
+                <option value="spent_desc">بیشترین مجموع خرید</option>
+                <option value="orders_desc">بیشترین تعداد سفارش</option>
+                <option value="name_asc">مرتب‌سازی الفبایی نام</option>
+              </select>
+
+              <DateRangeFields
+                preset={datePreset}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onPresetChange={(next) => {
+                  setDatePreset(next);
+                  if (next !== 'custom') {
+                    setDateFrom('');
+                    setDateTo('');
+                  }
+                  setPage(1);
+                }}
+                onDateFromChange={(val) => {
+                  setDateFrom(val);
+                  setPage(1);
+                }}
+                onDateToChange={(val) => {
+                  setDateTo(val);
+                  setPage(1);
+                }}
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetAllFilters}
+                icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+              >
+                حذف فیلترها
+              </Button>
+            )}
           </div>
         </div>
       </Card>
@@ -466,7 +683,7 @@ export function CustomersPage() {
         ) : safeItems.length === 0 ? (
           <EmptyState
             title="کاربری با این مشخصات یافت نشد"
-            description="عبارت جستجو یا فیلتر نقش را تغییر دهید."
+            description="عبارت جستجو یا فیلترهای انتخاب‌شده را تغییر دهید."
           />
         ) : (
           <>
@@ -566,8 +783,13 @@ export function CustomersPage() {
               page={page}
               totalPages={totalPages}
               total={total}
-              pageSize={12}
+              pageSize={pageSize}
+              pageSizeOptions={[12, 24, 50]}
               onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
             />
           </>
         )}
