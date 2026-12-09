@@ -1598,6 +1598,300 @@ test('adminApi.getTicket, updateTicket, and replyToTicket handle ticket email no
   }
 });
 
+test('adminApi.assignCustomerRoles enforces read-after-write DB persistence across role swaps, clears, and shadowed routes', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+
+  let u3DbRoles: Array<{ id: string; name: string; title_fa: string }> = [
+    { id: 'r-old', name: 'editor', title_fa: 'ویرایشگر' },
+  ];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+
+    // u-stale: PUT echoes ['r-new'], but DB GET still returns ['r-old']
+    if (pathname === '/api/admin/customers/u-stale/roles' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-stale',
+            email: 'stale@example.com',
+            full_name: 'کاربر آزمایشی',
+            role: 'customer',
+            roles: [{ id: 'r-new', name: 'warehouse', title_fa: 'انباردار' }],
+          },
+          roles: [{ id: 'r-new', name: 'warehouse', title_fa: 'انباردار' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/customers/u-stale' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-stale',
+            email: 'stale@example.com',
+            full_name: 'کاربر آزمایشی',
+            role: 'customer',
+            roles: [{ id: 'r-old', name: 'editor', title_fa: 'ویرایشگر' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // u-clear-fail: clearing to [] returns stale ['r-old']
+    if (pathname === '/api/admin/customers/u-clear-fail/roles' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-clear-fail',
+            email: 'clearfail@example.com',
+            full_name: 'کاربر پاک‌نشده',
+            role: 'customer',
+            roles: [{ id: 'r-old', name: 'editor', title_fa: 'ویرایشگر' }],
+          },
+          roles: [{ id: 'r-old', name: 'editor', title_fa: 'ویرایشگر' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // u-shadowed: PUT echoes ['r-new'], but shadowed GET /customers/:id omits `roles`
+    if (pathname === '/api/admin/customers/u-shadowed/roles' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-shadowed',
+            email: 'shadowed@example.com',
+            full_name: 'کاربر سایه',
+            role: 'customer',
+            roles: [{ id: 'r-new', name: 'warehouse', title_fa: 'انباردار' }],
+          },
+          roles: [{ id: 'r-new', name: 'warehouse', title_fa: 'انباردار' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/customers/u-shadowed' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-shadowed',
+            email: 'shadowed@example.com',
+            full_name: 'کاربر سایه',
+            role: 'customer',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // u-real: actually updates DB state on PUT and reflects it in GET
+    if (pathname === '/api/admin/customers/u-real/roles' && method === 'PUT') {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { roleIds?: string[] };
+      u3DbRoles = (parsed.roleIds ?? []).includes('r-new')
+        ? [{ id: 'r-new', name: 'warehouse', title_fa: 'انباردار' }]
+        : [];
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-real',
+            email: 'real@example.com',
+            full_name: 'کاربر واقعی',
+            role: 'customer',
+            roles: u3DbRoles,
+          },
+          roles: u3DbRoles,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/customers/u-real' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          customer: {
+            id: 'u-real',
+            email: 'real@example.com',
+            full_name: 'کاربر واقعی',
+            role: 'customer',
+            roles: u3DbRoles,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => adminApi.assignCustomerRoles('u-stale', ['r-new']),
+      (err: unknown) => err instanceof ApiError && err.status === 422
+    );
+
+    await assert.rejects(
+      () => adminApi.assignCustomerRoles('u-clear-fail', []),
+      (err: unknown) => err instanceof ApiError && err.status === 422
+    );
+
+    await assert.rejects(
+      () => adminApi.assignCustomerRoles('u-shadowed', ['r-new']),
+      (err: unknown) => err instanceof ApiError && err.status === 422
+    );
+
+    const swapped = await adminApi.assignCustomerRoles('u-real', ['r-new']);
+    assert.deepEqual(
+      swapped.roles?.map((r) => r.id),
+      ['r-new']
+    );
+
+    const cleared = await adminApi.assignCustomerRoles('u-real', []);
+    assert.deepEqual(cleared.roles, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+test('adminApi forwards replyTo and replyToEmail across coupon, notification, broadcast, and ticket email endpoints', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const capturedBodies: Record<string, Record<string, unknown>> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = init?.method || 'GET';
+
+    if (init?.body && method === 'POST') {
+      capturedBodies[pathname] = JSON.parse(String(init.body)) as Record<string, unknown>;
+    }
+
+    if (pathname === '/api/admin/coupons/AMIR10/send-email' && method === 'POST') {
+      return new Response(JSON.stringify({ sentCount: 1, failedCount: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (pathname === '/api/admin/notifications/dispatch' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          eventType: 'order_shipped',
+          channels: [{ channel: 'email', attempted: 1, sent: 1, failed: 0 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/notifications/broadcast' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          eventType: 'special_discount',
+          channels: [{ channel: 'email', attempted: 2, sent: 2, failed: 0 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (pathname === '/api/admin/tickets/t-42/reply' && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          ticket: {
+            id: 't-42',
+            ticket_code: 'TKT-42',
+            email: 'ali@example.com',
+            status: 'resolved',
+            admin_reply: 'پاسخ ثبت شد.',
+          },
+          notifications: {
+            statusChangedDispatched: true,
+            replyDispatched: true,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    await adminApi.sendCouponEmail('AMIR10', {
+      recipientMode: 'custom',
+      recipientEmails: ['buyer@example.com'],
+      subject: 'کد تخفیف شما',
+      message: 'از کد AMIR10 استفاده کنید.',
+      replyTo: 'support@amirmobile.ir',
+      replyToEmail: 'support@amirmobile.ir',
+    });
+    assert.equal(capturedBodies['/api/admin/coupons/AMIR10/send-email']?.replyTo, 'support@amirmobile.ir');
+    assert.equal(
+      capturedBodies['/api/admin/coupons/AMIR10/send-email']?.replyToEmail,
+      'support@amirmobile.ir'
+    );
+
+    await adminApi.dispatchNotification({
+      eventType: 'order_shipped',
+      channels: ['email'],
+      title: 'اطلاع‌رسانی سفارش',
+      message: 'سفارش شما ارسال شد.',
+      recipientEmail: 'buyer@example.com',
+      replyTo: 'orders@amirmobile.ir',
+      replyToEmail: 'orders@amirmobile.ir',
+    });
+    assert.equal(
+      capturedBodies['/api/admin/notifications/dispatch']?.replyTo,
+      'orders@amirmobile.ir'
+    );
+    assert.equal(
+      capturedBodies['/api/admin/notifications/dispatch']?.replyToEmail,
+      'orders@amirmobile.ir'
+    );
+
+    await adminApi.sendBulkBroadcast({
+      eventType: 'special_discount',
+      channels: ['email'],
+      audienceMode: 'custom_contacts',
+      customEmails: ['a@example.com', 'b@example.com'],
+      title: 'فروش ویژه',
+      message: 'تخفیف‌های آخر هفته شروع شد.',
+      replyTo: 'campaign@amirmobile.ir',
+      replyToEmail: 'campaign@amirmobile.ir',
+    });
+    assert.equal(
+      capturedBodies['/api/admin/notifications/broadcast']?.replyTo,
+      'campaign@amirmobile.ir'
+    );
+    assert.equal(
+      capturedBodies['/api/admin/notifications/broadcast']?.replyToEmail,
+      'campaign@amirmobile.ir'
+    );
+
+    await adminApi.replyToTicket('t-42', {
+      adminReply: 'پاسخ ثبت شد.',
+      status: 'resolved',
+      replyTo: 'tickets@amirmobile.ir',
+      replyToEmail: 'tickets@amirmobile.ir',
+    });
+    assert.equal(
+      capturedBodies['/api/admin/tickets/t-42/reply']?.replyTo,
+      'tickets@amirmobile.ir'
+    );
+    assert.equal(
+      capturedBodies['/api/admin/tickets/t-42/reply']?.replyToEmail,
+      'tickets@amirmobile.ir'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
+
 
 
 

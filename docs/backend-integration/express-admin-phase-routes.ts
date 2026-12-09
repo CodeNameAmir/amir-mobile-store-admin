@@ -333,6 +333,9 @@ export function createAdminPhaseRouter(deps: {
     subject: string;
     html: string;
     text?: string;
+    from?: string;
+    replyTo?: string;
+    reply_to?: string;
     idempotencyKey?: string;
     tags?: Array<{ name: string; value: string }>;
   }) => Promise<{
@@ -360,12 +363,13 @@ export function createAdminPhaseRouter(deps: {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
-  const wrapRtlEmailHtml = (subject: string, bodyText: string): string => {
+  const wrapRtlEmailHtml = (subject: string, bodyText: string, signature?: string): string => {
     const paragraphs = bodyText
       .split(/\n{2,}/)
       .map((p) => `<p style="margin:0 0 12px;line-height:1.8">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`)
       .join('');
-    return `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#f8fafc;padding:24px;color:#111827"><div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px"><h2 style="margin:0 0 16px;font-size:16px;color:#0f49bd">${escapeHtml(subject)}</h2><div style="font-size:14px;color:#374151">${paragraphs}</div><hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0"/><p style="margin:0;font-size:12px;color:#6b7280">فروشگاه موبایل امیر</p></div></div>`;
+    const footerText = escapeHtml((signature || 'فروشگاه موبایل امیر').trim() || 'فروشگاه موبایل امیر');
+    return `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#f8fafc;padding:24px;color:#111827"><div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:24px"><h2 style="margin:0 0 16px;font-size:16px;color:#0f49bd">${escapeHtml(subject)}</h2><div style="font-size:14px;color:#374151">${paragraphs}</div><hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0"/><p style="margin:0;font-size:12px;color:#6b7280">${footerText}</p></div></div>`;
   };
 
   const logAction = async (
@@ -400,6 +404,102 @@ export function createAdminPhaseRouter(deps: {
     }
   };
 
+  const isValidSimpleEmail = (raw: unknown): boolean => {
+    const val = String(raw ?? '').trim();
+    return Boolean(val && val.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val));
+  };
+
+  const isUuidValue = (raw: unknown): boolean =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      String(raw ?? '').trim()
+    );
+
+  const extractReplyToInput = (
+    body: Record<string, any> | undefined
+  ): { replyTo?: string; invalid: boolean } => {
+    const rawCandidate = body?.replyTo ?? body?.replyToEmail ?? body?.reply_to;
+    if (rawCandidate === undefined || rawCandidate === null) {
+      return { invalid: false };
+    }
+    const clean = String(rawCandidate).trim();
+    if (!clean) return { invalid: false };
+    if (!isValidSimpleEmail(clean)) {
+      return { invalid: true };
+    }
+    return { replyTo: clean, invalid: false };
+  };
+
+  const loadEmailSettingsContext = async (): Promise<{
+    storeName: string;
+    fromEmail: string;
+    fromHeader: string;
+    replyToEmail?: string;
+    footerSignature: string;
+    emailSettings: Record<string, any>;
+    resendKey: string;
+  }> => {
+    let storeName = 'فروشگاه موبایل امیر';
+    let emailSettings: Record<string, any> = {};
+    let supportEmail = '';
+    try {
+      const { data: settingsRows } = await supabase
+        .from('store_settings')
+        .select('key, value')
+        .in('key', ['general_settings', 'admin_notification_settings']);
+      for (const row of settingsRows || []) {
+        if (row.key === 'general_settings') {
+          if (row.value?.identity?.storeName) {
+            storeName = String(row.value.identity.storeName).trim() || storeName;
+          }
+          supportEmail = String(
+            row.value?.contact?.supportEmail || row.value?.contact?.email || ''
+          ).trim();
+        }
+        if (row.key === 'admin_notification_settings') {
+          emailSettings = row.value?.notifications?.email || row.value?.email || {};
+        }
+      }
+    } catch {
+      // Fallback safely to environment defaults
+    }
+
+    const fromEmail = String(
+      emailSettings.fromEmail ||
+        process.env.EMAIL_FROM ||
+        process.env.RESEND_FROM ||
+        process.env.RESEND_FROM_EMAIL ||
+        process.env.MAIL_FROM ||
+        process.env.SMTP_FROM ||
+        'noreply@codenameamir.ir'
+    ).trim();
+    const senderName = String(emailSettings.senderName || storeName).trim();
+    const fromHeader = senderName && !fromEmail.includes('<') ? `${senderName} <${fromEmail}>` : fromEmail;
+
+    const replyToCandidates = [
+      emailSettings.replyToEmail,
+      supportEmail,
+      process.env.EMAIL_REPLY_TO,
+      process.env.RESEND_REPLY_TO,
+    ];
+    const replyToEmail = replyToCandidates
+      .map((item) => String(item || '').trim())
+      .find((item) => isValidSimpleEmail(item));
+
+    const footerSignature = String(
+      emailSettings.footerSignature || `با احترام، ${storeName}`
+    ).trim();
+
+    return {
+      storeName,
+      fromEmail,
+      fromHeader,
+      replyToEmail,
+      footerSignature,
+      emailSettings,
+      resendKey: String(process.env.RESEND_API_KEY || '').trim(),
+    };
+  };
+
   // =========================================================================
   // Email Dispatch Helper (Uses injected server sendEmail or Resend API)
   // =========================================================================
@@ -408,10 +508,17 @@ export function createAdminPhaseRouter(deps: {
     subject: string;
     text: string;
     html?: string;
+    replyTo?: string | null;
     idempotencyKey?: string;
     category?: string;
   }): Promise<{ delivered: boolean; provider: string; errorMessage?: string }> => {
-    const html = params.html || wrapRtlEmailHtml(params.subject, params.text);
+    const emailCtx = await loadEmailSettingsContext();
+    const effectiveReplyTo =
+      params.replyTo && isValidSimpleEmail(params.replyTo)
+        ? params.replyTo.trim()
+        : emailCtx.replyToEmail;
+    const html =
+      params.html || wrapRtlEmailHtml(params.subject, params.text, emailCtx.footerSignature);
 
     if (deps.sendEmail) {
       const res = await deps.sendEmail({
@@ -419,6 +526,8 @@ export function createAdminPhaseRouter(deps: {
         subject: params.subject,
         html,
         text: params.text,
+        from: emailCtx.fromHeader,
+        ...(effectiveReplyTo ? { replyTo: effectiveReplyTo, reply_to: effectiveReplyTo } : {}),
         ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
         ...(params.category ? { tags: [{ name: 'category', value: params.category }] } : {}),
       });
@@ -430,29 +539,21 @@ export function createAdminPhaseRouter(deps: {
       };
     }
 
-    const apiKey = String(process.env.RESEND_API_KEY || '').trim();
-    if (!apiKey) {
+    if (!emailCtx.resendKey) {
       return { delivered: false, provider: 'sandbox-preview' };
     }
-    const from = String(
-      process.env.EMAIL_FROM ||
-        process.env.RESEND_FROM ||
-        process.env.RESEND_FROM_EMAIL ||
-        process.env.MAIL_FROM ||
-        process.env.SMTP_FROM ||
-        'Amir Mobile Store <noreply@codenameamir.ir>'
-    ).trim();
 
     try {
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${emailCtx.resendKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from,
+          from: emailCtx.fromHeader,
           to: [params.to],
+          ...(effectiveReplyTo ? { reply_to: effectiveReplyTo } : {}),
           subject: params.subject,
           text: params.text,
           html,
@@ -466,7 +567,8 @@ export function createAdminPhaseRouter(deps: {
           `HTTP ${resp.status}`;
         console.error('[express-admin-phase-routes] Resend email error:', {
           status: resp.status,
-          from,
+          from: emailCtx.fromHeader,
+          replyTo: effectiveReplyTo,
           to: params.to,
           errMessage,
         });
@@ -766,8 +868,13 @@ export function createAdminPhaseRouter(deps: {
       const b = req.body || {};
       const subject = String(b.subject || `کد تخفیف اختصاصی ${code} از فروشگاه موبایل امیر`).trim();
       const message = String(b.message || '').trim();
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(b);
       if (!subject || !message) {
         res.status(400).json({ error: 'عنوان و متن پیام ایمیل الزامی است.' });
+        return;
+      }
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
         return;
       }
 
@@ -874,6 +981,7 @@ export function createAdminPhaseRouter(deps: {
           to,
           subject,
           text: `${message}\n\nکد تخفیف شما: ${code}`,
+          replyTo,
           idempotencyKey: `coupon-${code}-${Date.now()}-${i}`,
           category: 'coupon_campaign',
         });
@@ -1211,50 +1319,29 @@ export function createAdminPhaseRouter(deps: {
     statusChanged: boolean;
     replyChanged: boolean;
     forceReplyDispatch?: boolean;
+    replyToOverride?: string;
   }): Promise<{ statusChangedDispatched: boolean; replyDispatched: boolean }> => {
     const emailTo = String(opts.updatedTicket.email || '').trim();
-    if (!emailTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTo)) {
+    if (!emailTo || !isValidSimpleEmail(emailTo)) {
       return { statusChangedDispatched: false, replyDispatched: false };
     }
 
-    const resendKey = String(process.env.RESEND_API_KEY || '').trim();
-    if (!resendKey) {
+    const emailCtx = await loadEmailSettingsContext();
+    if (!emailCtx.resendKey) {
       return { statusChangedDispatched: false, replyDispatched: false };
     }
 
-    let emailSettings: Record<string, any> = {};
-    let storeName = 'فروشگاه موبایل امیر';
-    try {
-      const { data: settingsRows } = await supabase
-        .from('store_settings')
-        .select('key, value')
-        .in('key', ['general_settings', 'admin_notification_settings']);
-      for (const row of settingsRows || []) {
-        if (row.key === 'general_settings' && row.value?.identity?.storeName) {
-          storeName = String(row.value.identity.storeName);
-        }
-        if (row.key === 'admin_notification_settings') {
-          emailSettings = row.value?.notifications?.email || row.value?.email || {};
-        }
-      }
-    } catch {
-      // Proceed with safe defaults if settings lookup fails
-    }
-
+    const emailSettings = emailCtx.emailSettings;
     if (emailSettings.enabled === false) {
       return { statusChangedDispatched: false, replyDispatched: false };
     }
 
-    const fromEmail = String(
-      emailSettings.fromEmail ||
-        process.env.EMAIL_FROM ||
-        process.env.RESEND_FROM ||
-        'noreply@codenameamir.ir'
-    ).trim();
-    const senderName = String(emailSettings.senderName || storeName).trim();
-    const fromHeader = senderName ? `${senderName} <${fromEmail}>` : fromEmail;
-    const replyTo = String(emailSettings.replyToEmail || '').trim() || undefined;
-    const signature = String(emailSettings.footerSignature || `با احترام، ${storeName}`).trim();
+    const replyTo =
+      opts.replyToOverride && isValidSimpleEmail(opts.replyToOverride)
+        ? opts.replyToOverride.trim()
+        : emailCtx.replyToEmail;
+    const signature = emailCtx.footerSignature;
+    const storeName = emailCtx.storeName;
     const ticketCode = String(opts.updatedTicket.ticket_code || opts.updatedTicket.id);
 
     const statusLabels: Record<string, string> = {
@@ -1268,11 +1355,11 @@ export function createAdminPhaseRouter(deps: {
         const resp = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${resendKey}`,
+            Authorization: `Bearer ${emailCtx.resendKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            from: fromHeader,
+            from: emailCtx.fromHeader,
             to: [emailTo],
             ...(replyTo ? { reply_to: replyTo } : {}),
             subject,
@@ -1388,6 +1475,11 @@ export function createAdminPhaseRouter(deps: {
     try {
       const id = String(req.params.id || '').trim();
       const b = req.body || {};
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(b);
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
+        return;
+      }
 
       const { data: existing, error: fetchErr } = await supabase
         .from('support_tickets')
@@ -1427,6 +1519,7 @@ export function createAdminPhaseRouter(deps: {
         updatedTicket: data,
         statusChanged,
         replyChanged,
+        replyToOverride: replyTo,
       });
 
       await logAction(req, 'ticket.update', 'support_ticket', id, { ...patch, notifications });
@@ -1445,8 +1538,13 @@ export function createAdminPhaseRouter(deps: {
       const id = String(req.params.id || '').trim();
       const adminReply = String(req.body?.adminReply || '').trim();
       const nextStatus = req.body?.status ? String(req.body.status).trim() : undefined;
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(req.body);
       if (!adminReply) {
         res.status(400).json({ error: 'متن پاسخ کارشناس نمی‌تواند خالی باشد.' });
+        return;
+      }
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
         return;
       }
 
@@ -1485,6 +1583,7 @@ export function createAdminPhaseRouter(deps: {
         statusChanged,
         replyChanged: true,
         forceReplyDispatch: true,
+        replyToOverride: replyTo,
       });
 
       await logAction(req, 'ticket.reply', 'support_ticket', id, {
@@ -2369,21 +2468,23 @@ export function createAdminPhaseRouter(deps: {
   router.patch('/roles/:id', updateRolePermissionsHandler);
 
   const loadCustomerAssignedRoles = async (userId: string) => {
-    try {
-      const { data: links } = await supabase
-        .from('auth_user_roles')
-        .select('role_id')
-        .eq('user_id', userId);
-      const roleIds = (links || []).map((l) => String(l.role_id));
-      if (roleIds.length === 0) return [];
-      const { data: roles } = await supabase
-        .from('auth_roles')
-        .select('*')
-        .in('id', roleIds);
-      return roles || [];
-    } catch {
-      return [];
+    const { data: links, error: linksErr } = await supabase
+      .from('auth_user_roles')
+      .select('role_id')
+      .eq('user_id', userId);
+    if (linksErr) {
+      throw linksErr;
     }
+    const roleIds = (links || []).map((l) => String(l.role_id || '')).filter(Boolean);
+    if (roleIds.length === 0) return [];
+    const { data: roles, error: rolesErr } = await supabase
+      .from('auth_roles')
+      .select('*')
+      .in('id', roleIds);
+    if (rolesErr) {
+      throw rolesErr;
+    }
+    return roles || [];
   };
 
   router.get('/customers', async (req, res, next) => {
@@ -2535,6 +2636,7 @@ export function createAdminPhaseRouter(deps: {
   router.post('/customers/:id/role', updateCustomerRoleHandler);
   router.patch('/users/:id/role', updateCustomerRoleHandler);
   router.put('/users/:id/role', updateCustomerRoleHandler);
+  router.post('/users/:id/role', updateCustomerRoleHandler);
 
   const assignCustomerRolesHandler = async (
     req: AuthenticatedRequest,
@@ -2585,13 +2687,29 @@ export function createAdminPhaseRouter(deps: {
       if (delErr) throw delErr;
 
       if (resolvedRoles.length > 0) {
-        const { error: insErr } = await supabase.from('auth_user_roles').insert(
+        const assignedBy = isUuidValue(req.authUser?.id) ? String(req.authUser?.id).trim() : null;
+        let { error: insErr } = await supabase.from('auth_user_roles').insert(
           resolvedRoles.map((r) => ({
             user_id: customerId,
             role_id: r.id,
-            assigned_by: req.authUser?.id || null,
+            assigned_by: assignedBy,
           }))
         );
+        // Retry without assigned_by if FK (23503) or UUID syntax (22P02) rejects actor id
+        if (
+          insErr &&
+          assignedBy !== null &&
+          ['23503', '22P02'].includes(String(insErr.code || ''))
+        ) {
+          const retry = await supabase.from('auth_user_roles').insert(
+            resolvedRoles.map((r) => ({
+              user_id: customerId,
+              role_id: r.id,
+              assigned_by: null,
+            }))
+          );
+          insErr = retry.error;
+        }
         if (insErr) throw insErr;
       }
 
@@ -2608,6 +2726,14 @@ export function createAdminPhaseRouter(deps: {
       }
 
       const persistedRoles = await loadCustomerAssignedRoles(customerId);
+      if (persistedRoles.length !== resolvedRoles.length) {
+        res.status(500).json({
+          error:
+            'تغییر نقش‌های RBAC در جدول auth_user_roles ذخیره نشد. لطفاً ساختار جدول‌های RBAC و دسترسی پایگاه‌داده را بررسی کنید.',
+        });
+        return;
+      }
+
       await logAction(req, 'rbac.role_assign', 'user', customerId, {
         roleIds: persistedRoles.map((r) => r.id),
         syncedPrimaryRole: effectiveUserRow.role,
@@ -2697,6 +2823,95 @@ export function createAdminPhaseRouter(deps: {
       next(err);
     }
   });
+
+  const patchCustomerHandler = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const b = req.body || {};
+      if (
+        b.role !== undefined &&
+        b.isBlocked === undefined &&
+        b.isActive === undefined &&
+        b.internalNote === undefined
+      ) {
+        await updateCustomerRoleHandler(req, res, next);
+        return;
+      }
+      const customerId = decodeURIComponent(String(req.params.id || '')).trim();
+      const { data: currentUser, error: fetchErr } = await supabase
+        .from('app_users')
+        .select('*')
+        .eq('id', customerId)
+        .maybeSingle();
+      if (fetchErr) throw fetchErr;
+      if (!currentUser) {
+        res.status(404).json({ error: 'حساب کاربر یافت نشد.' });
+        return;
+      }
+
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (b.role !== undefined) {
+        const nextRole = String(b.role).trim();
+        if (nextRole !== 'admin' && nextRole !== 'customer') {
+          res.status(400).json({ error: 'نقش انتخاب‌شده معتبر نیست.' });
+          return;
+        }
+        if (req.authUser?.id && req.authUser.id === customerId && nextRole === 'customer') {
+          res.status(400).json({ error: 'امکان تنزل سطح دسترسی حساب کاربری خودتان وجود ندارد.' });
+          return;
+        }
+        if (currentUser.role === 'admin' && nextRole === 'customer') {
+          const { count: adminCount } = await supabase
+            .from('app_users')
+            .select('id', { count: 'exact', head: true })
+            .eq('role', 'admin');
+          if ((adminCount ?? 0) <= 1) {
+            res.status(400).json({ error: 'امکان تنزل آخرین مدیر سیستم وجود ندارد.' });
+            return;
+          }
+        }
+        patch.role = nextRole;
+      }
+      if (b.isBlocked !== undefined) {
+        if (req.authUser?.id && req.authUser.id === customerId && b.isBlocked === true) {
+          res.status(400).json({ error: 'امکان مسدودسازی حساب کاربری خودتان وجود ندارد.' });
+          return;
+        }
+        patch.is_blocked = Boolean(b.isBlocked);
+        if (b.isActive === undefined) patch.is_active = !Boolean(b.isBlocked);
+      }
+      if (b.isActive !== undefined) {
+        patch.is_active = Boolean(b.isActive);
+      }
+      if (b.internalNote !== undefined) {
+        patch.internal_note = b.internalNote !== null ? String(b.internalNote).trim() || null : null;
+      }
+
+      const { data: updated, error: updErr } = await supabase
+        .from('app_users')
+        .update(patch)
+        .eq('id', customerId)
+        .select('*')
+        .single();
+      if (updErr) throw updErr;
+
+      if (patch.role === 'customer') {
+        await supabase.from('auth_user_roles').delete().eq('user_id', customerId);
+      }
+
+      const roles =
+        updated.role === 'customer' ? [] : await loadCustomerAssignedRoles(customerId);
+      await logAction(req, 'customer.patch', 'user', customerId, patch);
+      res.json({ customer: { ...updated, roles } });
+    } catch (err) {
+      next(err);
+    }
+  };
+  router.patch('/customers/:id', patchCustomerHandler);
+  router.patch('/users/:id', patchCustomerHandler);
 
   router.get('/customers/:id', async (req, res, next) => {
     try {
@@ -2840,6 +3055,11 @@ export function createAdminPhaseRouter(deps: {
   ) => {
     try {
       const b = req.body || {};
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(b);
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
+        return;
+      }
       const subscriptionIds = Array.isArray(b.subscriptionIds)
         ? b.subscriptionIds.map(String).filter(Boolean)
         : [];
@@ -2901,6 +3121,7 @@ export function createAdminPhaseRouter(deps: {
             to: String(row.email),
             subject: `موجود شدن «${productName}» در فروشگاه موبایل امیر`,
             text: `${customMessage}\n\nمحصول: ${productName}`,
+            replyTo,
             idempotencyKey: `stock-notify-${String(row.id)}-${Date.now()}`,
             category: 'back_in_stock',
           });
@@ -3219,9 +3440,14 @@ export function createAdminPhaseRouter(deps: {
       const targetUserName = b.targetUserName ? String(b.targetUserName).trim() : null;
       const recipientEmail = b.recipientEmail ? String(b.recipientEmail).trim() : null;
       const recipientPhone = b.recipientPhone ? String(b.recipientPhone).trim() : null;
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(b);
 
       if (!title || !message) {
         res.status(400).json({ error: 'عنوان و متن پیام اعلان الزامی هستند.' });
+        return;
+      }
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
         return;
       }
 
@@ -3281,6 +3507,7 @@ export function createAdminPhaseRouter(deps: {
             to: recipientEmail,
             subject: title,
             text: message,
+            replyTo,
             idempotencyKey: `notif-${eventType}-${Date.now()}`,
             category: eventType,
           });
@@ -3389,9 +3616,14 @@ export function createAdminPhaseRouter(deps: {
       const title = String(b.title || '').trim();
       const message = String(b.message || '').trim();
       const link = b.link ? String(b.link).trim() : null;
+      const { replyTo, invalid: invalidReplyTo } = extractReplyToInput(b);
 
       if (!title || !message) {
         res.status(400).json({ error: 'عنوان و متن پیام گروهی الزامی هستند.' });
+        return;
+      }
+      if (invalidReplyTo) {
+        res.status(400).json({ error: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.' });
         return;
       }
 
@@ -3512,6 +3744,7 @@ export function createAdminPhaseRouter(deps: {
             to: uniqueEmails[i],
             subject: title,
             text: message,
+            replyTo,
             idempotencyKey: `broadcast-${Date.now()}-${i}`,
             category: eventType,
           });

@@ -248,6 +248,7 @@ export function CustomersPage() {
         description: `نقش ${res.customer.fullName} به «${USER_ROLE_LABELS[res.customer.role]}» تغییر یافت.`,
       });
       setRoleTarget(null);
+      void loadCustomers(true);
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -337,6 +338,7 @@ export function CustomersPage() {
       title: 'نقش‌های RBAC کاربر ذخیره شد',
       description: 'ماتریس دسترسی کاربر در سامانه به‌روزرسانی شد.',
     });
+    void loadCustomers(true);
   };
 
   const safeItems = Array.isArray(items) ? items : [];

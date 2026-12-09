@@ -323,6 +323,24 @@ function serializeCouponInput(input: Partial<CouponInput>): Record<string, unkno
   return payload;
 }
 
+function rolesMatchRequested(roles: RbacRole[], requestedIds: string[]): boolean {
+  const uniqueRequested = Array.from(
+    new Set(requestedIds.map((item) => String(item).trim()).filter(Boolean))
+  );
+  if (uniqueRequested.length === 0) {
+    return roles.length === 0;
+  }
+  if (roles.length !== uniqueRequested.length) {
+    return false;
+  }
+  return (
+    uniqueRequested.every((token) =>
+      roles.some((r) => r.id === token || r.name === token)
+    ) &&
+    roles.every((r) => uniqueRequested.includes(r.id) || uniqueRequested.includes(r.name))
+  );
+}
+
 export const adminApi = {
   // Authentication (reuses existing Express auth endpoints)
   async getMe(): Promise<AuthMeResponse> {
@@ -1286,7 +1304,9 @@ export const adminApi = {
       { path: `/api/admin/customers/${encoded}/role`, method: 'POST', body },
       { path: `/api/admin/users/${encoded}/role`, method: 'PATCH', body },
       { path: `/api/admin/users/${encoded}/role`, method: 'PUT', body },
+      { path: `/api/admin/users/${encoded}/role`, method: 'POST', body },
       { path: `/api/admin/customers/${encoded}`, method: 'PATCH', body },
+      { path: `/api/admin/users/${encoded}`, method: 'PATCH', body },
     ]);
     invalidateCachePrefix('customers:');
     invalidateCachePrefix('audit-logs:');
@@ -1304,6 +1324,18 @@ export const adminApi = {
         const refreshed = await this.getCustomer(id);
         customer = refreshed.customer;
       } else {
+        throw err;
+      }
+    }
+
+    try {
+      const refreshed = await this.getCustomer(id);
+      customer = {
+        ...customer,
+        ...refreshed.customer,
+      };
+    } catch (err) {
+      if (!isEndpointUnsupportedError(err)) {
         throw err;
       }
     }
@@ -1349,7 +1381,10 @@ export const adminApi = {
     roleIds: string[]
   ): Promise<{ customer?: AdminCustomerSummary; roles?: RbacRole[] }> {
     const encoded = encodeURIComponent(customerId);
-    const body = JSON.stringify({ roleIds, roles: roleIds });
+    const uniqueRequested = Array.from(
+      new Set(roleIds.map((r) => String(r).trim()).filter(Boolean))
+    );
+    const body = JSON.stringify({ roleIds: uniqueRequested, roles: uniqueRequested });
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/customers/${encoded}/roles`, method: 'PUT', body },
       { path: `/api/admin/customers/${encoded}/roles`, method: 'PATCH', body },
@@ -1361,26 +1396,45 @@ export const adminApi = {
 
     const obj =
       raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-    let rolesRaw = Array.isArray(obj.roles)
+    const rolesFromPut = Array.isArray(obj.roles)
       ? obj.roles.map((r, i) => normalizeRbacRole(r, i))
       : undefined;
     const customerCandidate = obj.customer ?? obj.user;
     let customerRaw = customerCandidate ? normalizeCustomerSummary(customerCandidate) : undefined;
 
-    if (!customerRaw || !rolesRaw) {
-      try {
-        const refreshed = await this.getCustomer(customerId);
-        if (!customerRaw) customerRaw = refreshed.customer;
-        if (!rolesRaw) rolesRaw = refreshed.customer.roles ?? [];
-      } catch {
-        // Keep available response data if detail re-fetch fails
+    const mutRoles = rolesFromPut ?? customerRaw?.roles;
+    if (mutRoles !== undefined && !rolesMatchRequested(mutRoles, uniqueRequested)) {
+      throw new ApiError(
+        'نقش‌های انتخاب‌شده در پایگاه‌داده ثبت نشدند. لطفاً وضعیت جدول‌های نقش دسترسی (auth_roles و auth_user_roles) و مسیر سرور را بررسی کنید.',
+        422
+      );
+    }
+
+    let persistedRoles = mutRoles;
+    try {
+      const refreshed = await this.getCustomer(customerId);
+      customerRaw = refreshed.customer;
+      if (refreshed.customer.roles === undefined) {
+        if (uniqueRequested.length > 0) {
+          throw new ApiError(
+            'پرونده کاربر پس از ذخیره، فهرست نقش‌های RBAC را از پایگاه‌داده برنگرداند. لطفاً ترتیب مونت روتر createAdminPhaseRouter در سرور بک‌اند را بررسی کنید.',
+            422
+          );
+        }
+        persistedRoles = [];
+      } else {
+        persistedRoles = refreshed.customer.roles;
+      }
+    } catch (err) {
+      if (!isEndpointUnsupportedError(err)) {
+        throw err;
       }
     }
 
-    const effectiveRoles = rolesRaw ?? customerRaw?.roles ?? [];
-    if (roleIds.length > 0 && effectiveRoles.length === 0) {
+    const effectiveRoles = persistedRoles ?? [];
+    if (!rolesMatchRequested(effectiveRoles, uniqueRequested)) {
       throw new ApiError(
-        'نقش‌های انتخاب‌شده در پایگاه‌داده ثبت نشدند. لطفاً وضعیت جدول‌های نقش دسترسی و مسیر سرور را بررسی کنید.',
+        'تغییر نقش‌های دسترسی در پایگاه‌داده ثبت نشد. لطفاً وضعیت جدول‌های RBAC و مسیرهای سرور را بررسی کنید.',
         422
       );
     }
@@ -1616,6 +1670,8 @@ export const adminApi = {
       internalNote?: string | null;
       slaDueAt?: string | null;
       adminReply?: string | null;
+      replyTo?: string | null;
+      replyToEmail?: string | null;
     }
   ): Promise<{ ticket: SupportTicket; notifications: TicketNotificationDispatchSummary }> {
     const encoded = encodeURIComponent(id);
@@ -1632,7 +1688,12 @@ export const adminApi = {
 
   async replyToTicket(
     id: string,
-    payload: { adminReply: string; status?: TicketStatus }
+    payload: {
+      adminReply: string;
+      status?: TicketStatus;
+      replyTo?: string | null;
+      replyToEmail?: string | null;
+    }
   ): Promise<{ ticket: SupportTicket; notifications: TicketNotificationDispatchSummary }> {
     const encoded = encodeURIComponent(id);
     const body = JSON.stringify(payload);

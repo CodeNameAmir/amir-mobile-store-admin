@@ -24,7 +24,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
 import { Link, useRouter } from '../router';
-import { formatPersianDateTime, toPersianDigits } from '../utils/formatters';
+import { formatPersianDateTime, isValidEmail, toPersianDigits } from '../utils/formatters';
 import { maskEmail, maskPhone } from '../utils/masking';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -85,6 +85,7 @@ export function BackInStockPage() {
   const [bulkMessage, setBulkMessage] = useState(
     'محصول مورد نظر شما در فروشگاه موبایل امیر موجود شد و هم‌اکنون قابل سفارش است.'
   );
+  const [bulkReplyTo, setBulkReplyTo] = useState('');
   const [bulkSending, setBulkSending] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<BackInStockSubscription | null>(null);
@@ -131,6 +132,23 @@ export function BackInStockPage() {
     void loadSubscriptions();
   }, [loadSubscriptions]);
 
+  useEffect(() => {
+    void adminApi
+      .getGeneralStoreSettings()
+      .then((res) => {
+        const candidate = (
+          res.settings.notifications?.email?.replyToEmail ||
+          res.settings.contact?.supportEmail ||
+          res.settings.contact?.email ||
+          ''
+        ).trim();
+        if (candidate) {
+          setBulkReplyTo((prev) => prev || candidate);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   const summary = useMemo(() => {
     let pending = 0;
     let notified = 0;
@@ -156,12 +174,14 @@ export function BackInStockPage() {
   const handleNotifySingle = async (row: BackInStockSubscription) => {
     if (!canManageProducts) return;
     setNotifyingId(row.id);
+    const cleanReplyTo = bulkReplyTo.trim();
     try {
       const res = await adminApi.notifyBackInStock({
         subscriptionIds: [row.id],
         productId: row.productId,
         channel: row.channel,
         onlyInStock: false,
+        ...(cleanReplyTo ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo } : {}),
       });
       void dispatchEventNotification(
         {
@@ -177,6 +197,7 @@ export function BackInStockPage() {
           targetUserName: row.customerName ?? null,
           recipientEmail: row.email ?? null,
           recipientPhone: row.phone ?? null,
+          ...(cleanReplyTo ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo } : {}),
         },
         { silentToast: true }
       );
@@ -204,12 +225,21 @@ export function BackInStockPage() {
   const handleBulkNotify = async (e: FormEvent) => {
     e.preventDefault();
     if (!canManageProducts) return;
+    const cleanReplyTo = bulkReplyTo.trim();
+    if (cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+      pushToast({
+        tone: 'error',
+        title: 'نشانی ایمیل پاسخ (Reply-To) معتبر نیست.',
+      });
+      return;
+    }
     setBulkSending(true);
     try {
       const res = await adminApi.notifyBackInStock({
         ...(productFilterId ? { productId: productFilterId } : { notifyAllInStock: true }),
         onlyInStock: true,
         customMessage: bulkMessage.trim() || undefined,
+        ...(cleanReplyTo ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo } : {}),
       });
       if (res.notifiedCount > 0) {
         void sendBulkBroadcast({
@@ -221,6 +251,7 @@ export function BackInStockPage() {
           link: productFilterId
             ? `/back-in-stock?productId=${encodeURIComponent(productFilterId)}`
             : '/back-in-stock',
+          ...(cleanReplyTo ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo } : {}),
         });
       }
       pushToast({
@@ -620,6 +651,21 @@ export function BackInStockPage() {
             {productFilterId
               ? `تمامی مشتریان در انتظار برای محصول «${productFilterId}» (در صورت موجود بودن کالا) ایمیل اطلاع‌رسانی دریافت می‌کنند و وضعیت درخواست آن‌ها به «ارسال‌شده» تغییر می‌یابد.`
               : 'برای تمام محصولاتی که هم‌اکنون موجود شده‌اند، به درخواست‌های در انتظار ایمیل اطلاع‌رسانی ارسال می‌شود.'}
+          </div>
+
+          <div>
+            <label htmlFor="bulk-notify-reply-to" className="block text-xs font-medium text-[#111315] mb-1.5">
+              ایمیل پاسخ (Reply-To)
+            </label>
+            <input
+              id="bulk-notify-reply-to"
+              type="email"
+              dir="ltr"
+              value={bulkReplyTo}
+              onChange={(e) => setBulkReplyTo(e.target.value)}
+              placeholder="support@codenameamir.ir"
+              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            />
           </div>
 
           <div>

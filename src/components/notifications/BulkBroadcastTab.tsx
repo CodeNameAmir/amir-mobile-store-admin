@@ -10,7 +10,7 @@ import type {
   NotificationDispatchResult,
   NotificationEventType,
 } from '../../types/admin';
-import { formatPersianDateTime, toPersianDigits } from '../../utils/formatters';
+import { formatPersianDateTime, isValidEmail, toPersianDigits } from '../../utils/formatters';
 import {
   calculateSmsSegments,
   isValidIranianMobile,
@@ -67,6 +67,7 @@ export function BulkBroadcastTab() {
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [customContactsText, setCustomContactsText] = useState('');
+  const [replyTo, setReplyTo] = useState('');
   const [confirmMassBroadcast, setConfirmMassBroadcast] = useState(false);
 
   const [sending, setSending] = useState(false);
@@ -78,6 +79,20 @@ export function BulkBroadcastTab() {
     void adminApi
       .listCustomers({ page: 1, pageSize: 100 })
       .then((res) => setCustomers(res.items))
+      .catch(() => undefined);
+    void adminApi
+      .getGeneralStoreSettings()
+      .then((res) => {
+        const candidate = (
+          res.settings.notifications?.email?.replyToEmail ||
+          res.settings.contact?.supportEmail ||
+          res.settings.contact?.email ||
+          ''
+        ).trim();
+        if (candidate) {
+          setReplyTo((prev) => prev || candidate);
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -170,6 +185,12 @@ export function BulkBroadcastTab() {
       return;
     }
 
+    const cleanReplyTo = replyTo.trim();
+    if (channels.includes('email') && cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+      setError('نشانی ایمیل پاسخ (Reply-To) معتبر نیست.');
+      return;
+    }
+
     submitLockRef.current = true;
     setSending(true);
     try {
@@ -183,6 +204,9 @@ export function BulkBroadcastTab() {
         title: title.trim(),
         message: message.trim(),
         link: link.trim() || undefined,
+        ...(channels.includes('email') && cleanReplyTo
+          ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo }
+          : {}),
       });
       setLastResult(res);
       pushToast({
@@ -408,6 +432,26 @@ export function BulkBroadcastTab() {
                 })}
               </div>
             </div>
+
+            {channels.includes('email') && (
+              <div>
+                <label htmlFor="bulk-reply-to" className="block text-xs font-medium text-[#111315] mb-1.5">
+                  ایمیل پاسخ (Reply-To)
+                </label>
+                <input
+                  id="bulk-reply-to"
+                  type="email"
+                  dir="ltr"
+                  value={replyTo}
+                  onChange={(e) => setReplyTo(e.target.value)}
+                  placeholder="support@codenameamir.ir"
+                  className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs font-mono text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                />
+                <p className="mt-1 text-[11px] text-[#7c818c]">
+                  در صورت پاسخ مخاطبان به ایمیل گروهی، پیام به این نشانی هدایت می‌شود.
+                </p>
+              </div>
+            )}
 
             <div>
               <label htmlFor="bulk-title" className="block text-xs font-medium text-[#111315] mb-1.5">

@@ -514,6 +514,8 @@ export function createAdminRouter(deps: {
   });
 
   // 5. Customers & RBAC Management (Safe columns only — never return password_hash or active_session_ids)
+  // نکته مهم: اگر روتر `createAdminPhaseRouter` را نصب می‌کنید، حتماً آن را پیش از این مسیرهای پایه مونت کنید
+  // یا این مسیرهای پایه `/customers*` را حذف کنید تا پاسخ `roles` و تغییر نقش‌های RBAC سایه (Shadow) نشوند.
   router.get('/customers', async (req, res, next) => {
     try {
       const search = String(req.query.search || '').trim().toLowerCase();
@@ -877,7 +879,7 @@ app.get('/api/orders/:code', async (req, res, next) => {
 اسکریپت‌های SQL زیر به‌صورت **Idempotent و Additive** در مسیر `docs/backend-integration/` آماده شده‌اند تا روی Supabase PostgreSQL اجرا شوند:
 
 1. **`003_phase1_security_rbac_orders_inventory.sql`**:
-   - ماتریس RBAC (`admin_roles`, `admin_role_permissions`, `admin_user_roles`) و بذر نقش‌های استاندارد (`super_admin`, `store_owner`, `product_manager`, `sales_manager`, `order_manager`, `warehouse_manager`, `accountant`, `support_agent`, `content_manager`, `seo_manager`)
+   - ماتریس RBAC (`auth_roles`, `auth_role_permissions`, `auth_user_roles`) و بذر نقش‌های استاندارد (`super_admin`, `store_owner`, `product_manager`, `sales_manager`, `order_manager`, `warehouse_manager`, `accountant`, `support_agent`, `content_manager`, `seo_manager`)
    - ستون‌های وضعیت و مسدودیت کاربر (`app_users.is_active`, `app_users.is_blocked`, `app_users.internal_note`)
    - تاریخچه و کد رهگیری مرسوله روی سفارش‌ها (`orders.tracking_code`, `orders.status_history`, `orders.cancellation_reason`, `orders.cancelled_at`)
    - ستون‌های ممیزی کامل (`admin_audit_logs.ip_address`, `user_agent`, `before_data`, `after_data`)
@@ -944,8 +946,10 @@ import {
   apiNotFoundJsonHandler,
 } from './express-admin-phase-routes.ts';
 
-// ۱. مونت کردن مسیرهای جدید زیر روتر احراز هویت‌شده ادمین:
+// ۱. الزامی: روتر فازها را پیش از مسیرهای قدیمی‌تر `/customers` و زیر روتر احراز هویت‌شده ادمین مونت کنید
+// تا مسیرهای `PATCH /customers/:id/role`، `PUT /customers/:id/roles` (ذخیره در auth_user_roles) و `GET /customers/:id` سایه (Shadow) نشوند:
 adminRouter.use(createAdminPhaseRouter({ supabase }));
+// سپس در صورت نیاز بقیه مسیرهای اختصاصی را روی adminRouter تعریف کنید:
 app.use('/api/admin', adminRouter);
 
 // ۲. مونت کردن مسیر اعتبارسنجی کد تخفیف ویترین (محاسبه فقط روی کالاهای مجاز allowed_product_ids):

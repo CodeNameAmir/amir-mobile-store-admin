@@ -9,7 +9,7 @@ import type {
   NotificationDispatchResult,
   NotificationEventType,
 } from '../../types/admin';
-import { toPersianDigits } from '../../utils/formatters';
+import { isValidEmail, toPersianDigits } from '../../utils/formatters';
 import {
   calculateSmsSegments,
   isValidIranianMobile,
@@ -37,6 +37,7 @@ export function SingleDispatchTab() {
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [recipientEmail, setRecipientEmail] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  const [replyTo, setReplyTo] = useState('');
   const [respectPreferences, setRespectPreferences] = useState(false);
 
   const [sending, setSending] = useState(false);
@@ -47,6 +48,20 @@ export function SingleDispatchTab() {
     void adminApi
       .listCustomers({ page: 1, pageSize: 50 })
       .then((res) => setCustomers(res.items))
+      .catch(() => undefined);
+    void adminApi
+      .getGeneralStoreSettings()
+      .then((res) => {
+        const candidate = (
+          res.settings.notifications?.email?.replyToEmail ||
+          res.settings.contact?.supportEmail ||
+          res.settings.contact?.email ||
+          ''
+        ).trim();
+        if (candidate) {
+          setReplyTo((prev) => prev || candidate);
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -94,10 +109,15 @@ export function SingleDispatchTab() {
         return;
       }
     }
+    const cleanReplyTo = replyTo.trim();
     if (channels.includes('email')) {
       const email = recipientEmail.trim();
-      if (!email || !email.includes('@')) {
+      if (!email || !isValidEmail(email)) {
         setError('برای ارسال ایمیل، یک نشانی ایمیل معتبر وارد کنید.');
+        return;
+      }
+      if (cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+        setError('نشانی ایمیل پاسخ (Reply-To) معتبر نیست.');
         return;
       }
     }
@@ -117,6 +137,9 @@ export function SingleDispatchTab() {
           recipientPhone: recipientPhone.trim()
             ? normalizeIranianMobile(recipientPhone)
             : undefined,
+          ...(channels.includes('email') && cleanReplyTo
+            ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo }
+            : {}),
         },
         {
           respectPreferences,
@@ -281,6 +304,26 @@ export function SingleDispatchTab() {
               />
             </div>
           </div>
+
+          {channels.includes('email') && (
+            <div>
+              <label htmlFor="disp-reply-to" className="block text-xs font-medium text-[#111315] mb-1.5">
+                ایمیل پاسخ (Reply-To)
+              </label>
+              <input
+                id="disp-reply-to"
+                type="email"
+                dir="ltr"
+                value={replyTo}
+                onChange={(e) => setReplyTo(e.target.value)}
+                placeholder="support@codenameamir.ir"
+                className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs font-mono text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              />
+              <p className="mt-1 text-[11px] text-[#7c818c]">
+                پاسخ دریافتی کاربر به این ایمیل مستقیماً به این نشانی ارسال می‌شود.
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

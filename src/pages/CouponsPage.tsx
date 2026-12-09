@@ -118,6 +118,8 @@ export function CouponsPage() {
   const [customEmailsRaw, setCustomEmailsRaw] = useState('');
   const [emailSubject, setEmailSubject] = useState('');
   const [emailMessage, setEmailMessage] = useState('');
+  const [emailReplyTo, setEmailReplyTo] = useState('');
+  const [defaultReplyToEmail, setDefaultReplyToEmail] = useState('');
   const [alsoNotifyInSite, setAlsoNotifyInSite] = useState(false);
   const [confirmAllCustomersEmail, setConfirmAllCustomersEmail] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -185,6 +187,21 @@ export function CouponsPage() {
 
   useEffect(() => {
     void loadCoupons();
+    void adminApi
+      .getGeneralStoreSettings()
+      .then((res) => {
+        const candidate = (
+          res.settings.notifications?.email?.replyToEmail ||
+          res.settings.contact?.supportEmail ||
+          res.settings.contact?.email ||
+          ''
+        ).trim();
+        if (candidate) {
+          setDefaultReplyToEmail(candidate);
+          setEmailReplyTo((prev) => prev || candidate);
+        }
+      })
+      .catch(() => undefined);
   }, [loadCoupons]);
 
   const openCreateModal = () => {
@@ -266,6 +283,7 @@ export function CouponsPage() {
     setEmailSelectedUserIds(targetedIds);
     setEmailCustomerSearch('');
     setCustomEmailsRaw('');
+    setEmailReplyTo(defaultReplyToEmail);
     setAlsoNotifyInSite(false);
     setConfirmAllCustomersEmail(false);
     setEmailError(null);
@@ -486,6 +504,11 @@ export function CouponsPage() {
       setEmailError('لطفاً عنوان و متن ایمیل را کامل وارد کنید.');
       return;
     }
+    const cleanReplyTo = emailReplyTo.trim();
+    if (cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+      setEmailError('نشانی ایمیل پاسخ (Reply-To) معتبر نیست.');
+      return;
+    }
 
     let customEmails: string[] | undefined;
     if (emailRecipientMode === 'custom') {
@@ -539,6 +562,7 @@ export function CouponsPage() {
         recipientEmails: customEmails,
         subject: emailSubject.trim(),
         message: emailMessage.trim(),
+        ...(cleanReplyTo ? { replyTo: cleanReplyTo, replyToEmail: cleanReplyTo } : {}),
       });
       const failedCount = res.failedCount ?? 0;
       if (res.sentCount === 0) {
@@ -1531,6 +1555,24 @@ export function CouponsPage() {
               onChange={(e) => setEmailSubject(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-black/[0.14] text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             />
+          </div>
+
+          <div>
+            <label htmlFor="cp-email-reply-to" className="block text-xs font-medium text-[#111315] mb-1.5">
+              ایمیل پاسخ (Reply-To)
+            </label>
+            <input
+              id="cp-email-reply-to"
+              type="email"
+              dir="ltr"
+              value={emailReplyTo}
+              onChange={(e) => setEmailReplyTo(e.target.value)}
+              placeholder="support@codenameamir.ir"
+              className="w-full h-9 px-3 rounded-lg border border-black/[0.14] font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+            />
+            <p className="mt-1 text-[11px] text-[#7c818c]">
+              در صورت پاسخ مشتری به ایمیل کد تخفیف، پیام مستقیماً به این نشانی ارسال می‌شود.
+            </p>
           </div>
 
           <div>

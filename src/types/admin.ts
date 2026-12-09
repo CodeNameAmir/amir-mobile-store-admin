@@ -863,6 +863,8 @@ export interface SendCouponEmailInput {
   recipientEmails?: string[];
   subject: string;
   message: string;
+  replyTo?: string;
+  replyToEmail?: string;
 }
 
 export interface SendCouponEmailResult {
@@ -913,6 +915,8 @@ export interface BackInStockNotifyInput {
   onlyInStock?: boolean;
   notifyAllInStock?: boolean;
   customMessage?: string;
+  replyTo?: string;
+  replyToEmail?: string;
 }
 
 export interface BackInStockNotifyResult {
@@ -1271,6 +1275,8 @@ export interface NotificationDispatchInput {
   targetUserName?: string | null;
   recipientEmail?: string | null;
   recipientPhone?: string | null;
+  replyTo?: string | null;
+  replyToEmail?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -1284,6 +1290,8 @@ export interface BulkBroadcastInput {
   title: string;
   message: string;
   link?: string | null;
+  replyTo?: string | null;
+  replyToEmail?: string | null;
 }
 
 export interface NotificationChannelDeliverySummary {

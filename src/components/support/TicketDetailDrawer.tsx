@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Clock, Mail, Send } from 'lucide-react';
 import type { SupportTicket, TicketPriority, TicketStatus } from '../../types/admin';
+import { adminApi } from '../../services/adminApi';
 import {
   formatPersianDateTime,
+  isValidEmail,
   TICKET_PRIORITY_LABELS,
   TICKET_PRIORITY_TONES,
   TICKET_STATUS_LABELS,
@@ -20,11 +22,13 @@ export interface TicketUpdatePayload {
   assignedTo: string;
   internalNote: string;
   adminReply: string;
+  replyTo?: string;
 }
 
 export interface TicketDirectReplyPayload {
   adminReply: string;
   status?: TicketStatus;
+  replyTo?: string;
 }
 
 interface TicketDetailDrawerProps {
@@ -63,8 +67,27 @@ export function TicketDetailDrawer({
   const [assignedTo, setAssignedTo] = useState('');
   const [internalNote, setInternalNote] = useState('');
   const [adminReply, setAdminReply] = useState('');
+  const [replyTo, setReplyTo] = useState('');
+  const [replyToError, setReplyToError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
+
+  useEffect(() => {
+    void adminApi
+      .getGeneralStoreSettings()
+      .then((res) => {
+        const candidate = (
+          res.settings.notifications?.email?.replyToEmail ||
+          res.settings.contact?.supportEmail ||
+          res.settings.contact?.email ||
+          ''
+        ).trim();
+        if (candidate) {
+          setReplyTo((prev) => prev || candidate);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!ticket) return;
@@ -73,11 +96,18 @@ export function TicketDetailDrawer({
     setAssignedTo(ticket.assignedTo || '');
     setInternalNote(ticket.internalNote || '');
     setAdminReply(ticket.adminReply || '');
+    setReplyToError(null);
   }, [ticket]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ticket) return;
+    const cleanReplyTo = replyTo.trim();
+    if (ticket.email && cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+      setReplyToError('نشانی ایمیل پاسخ (Reply-To) معتبر نیست.');
+      return;
+    }
+    setReplyToError(null);
     setSaving(true);
     try {
       await onSave(ticket.id, {
@@ -86,6 +116,7 @@ export function TicketDetailDrawer({
         assignedTo: assignedTo.trim(),
         internalNote: internalNote.trim(),
         adminReply: adminReply.trim(),
+        ...(ticket.email && cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
       });
       onClose();
     } finally {
@@ -95,11 +126,18 @@ export function TicketDetailDrawer({
 
   const handleDirectReply = async () => {
     if (!ticket || !onSendReply || !adminReply.trim()) return;
+    const cleanReplyTo = replyTo.trim();
+    if (ticket.email && cleanReplyTo && !isValidEmail(cleanReplyTo)) {
+      setReplyToError('نشانی ایمیل پاسخ (Reply-To) معتبر نیست.');
+      return;
+    }
+    setReplyToError(null);
     setSendingReply(true);
     try {
       await onSendReply(ticket.id, {
         adminReply: adminReply.trim(),
         status,
+        ...(ticket.email && cleanReplyTo ? { replyTo: cleanReplyTo } : {}),
       });
       onClose();
     } finally {
@@ -224,22 +262,48 @@ export function TicketDetailDrawer({
             onSubmit={handleSubmit}
             className="p-4 rounded-xl bg-[#f6f6f7] border border-black/[0.08] space-y-4"
           >
-            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-black/[0.06] text-[11px] text-[#52565e]">
-              <Mail className="h-3.5 w-3.5 text-[#52565e] shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
-              {ticket.email ? (
-                <span>
-                  با تغییر وضعیت یا ارسال پاسخ کارشناس، در صورت فعال بودن در تنظیمات ایمیل، اعلان به{' '}
-                  <span className="font-mono text-[#111315]" dir="ltr">
-                    {ticket.email}
-                  </span>{' '}
-                  ارسال می‌شود.
-                </span>
-              ) : (
+            {ticket.email ? (
+              <div className="space-y-3">
+                <div className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-black/[0.06] text-[11px] text-[#52565e]">
+                  <Mail className="h-3.5 w-3.5 text-[#52565e] shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    با تغییر وضعیت یا ارسال پاسخ کارشناس، در صورت فعال بودن در تنظیمات ایمیل، اعلان به{' '}
+                    <span className="font-mono text-[#111315]" dir="ltr">
+                      {ticket.email}
+                    </span>{' '}
+                    ارسال می‌شود.
+                  </span>
+                </div>
+
+                <div>
+                  <label htmlFor="ticket-reply-to" className="block font-medium text-[#111315] mb-1.5">
+                    ایمیل پاسخ (Reply-To) برای پاسخ کاربر
+                  </label>
+                  <input
+                    id="ticket-reply-to"
+                    type="email"
+                    dir="ltr"
+                    value={replyTo}
+                    onChange={(e) => {
+                      setReplyTo(e.target.value);
+                      if (replyToError) setReplyToError(null);
+                    }}
+                    placeholder="support@codenameamir.ir"
+                    className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white font-mono text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+                  />
+                  {replyToError && (
+                    <p className="mt-1 text-[11px] font-medium text-[#b42318]">{replyToError}</p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-black/[0.06] text-[11px] text-[#52565e]">
+                <Mail className="h-3.5 w-3.5 text-[#52565e] shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
                 <span>
                   برای این تیکت نشانی ایمیل ثبت نشده است؛ پاسخ کارشناس تنها در پنل کاربری قابل مشاهده خواهد بود.
                 </span>
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>

@@ -132,6 +132,7 @@ export function TicketsTab() {
         assignedTo: payload.assignedTo || null,
         internalNote: payload.internalNote || null,
         adminReply: payload.adminReply || null,
+        ...(payload.replyTo ? { replyTo: payload.replyTo, replyToEmail: payload.replyTo } : {}),
       });
       setItems((prev) => prev.map((t) => (t.id === id ? res.ticket : t)));
       setActiveTicket((prev) => (prev?.id === id ? res.ticket : prev));
@@ -165,6 +166,7 @@ export function TicketsTab() {
       const res = await adminApi.replyToTicket(id, {
         adminReply: payload.adminReply,
         ...(payload.status ? { status: payload.status } : {}),
+        ...(payload.replyTo ? { replyTo: payload.replyTo, replyToEmail: payload.replyTo } : {}),
       });
       setItems((prev) => prev.map((t) => (t.id === id ? res.ticket : t)));
       setActiveTicket((prev) => (prev?.id === id ? res.ticket : prev));
