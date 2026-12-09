@@ -767,16 +767,43 @@ export function ProductVariantsSection({
 
         if (desiredStock !== currentAvail) {
           if (!targetWh) {
-            throw new Error('تنوع ذخیره شد اما برای تغییر موجودی، ابتدا باید یک انبار فعال تعریف شود.');
+            await loadData(true);
+            const msg = 'تغییرات تنوع ذخیره شد اما برای تغییر موجودی، ابتدا باید یک انبار فعال تعریف شود.';
+            setServerError(msg);
+            pushToast({
+              tone: 'warning',
+              title: 'مشخصات تنوع ذخیره شد اما موجودی تغییر نکرد',
+              description: msg,
+            });
+            return;
           }
-          const changed = await applyVariantStockAdjustment({
-            variantId: editingVariant.id,
-            sku: cleaned.sku,
-            warehouseId: targetWh,
-            targetAvailableQty: desiredStock,
-          });
-          if (changed) {
-            stockMsg = ` · موجودی: ${toPersianDigits(desiredStock)} عدد`;
+          try {
+            const changed = await applyVariantStockAdjustment({
+              variantId: editingVariant.id,
+              sku: cleaned.sku,
+              warehouseId: targetWh,
+              targetAvailableQty: desiredStock,
+            });
+            if (changed) {
+              stockMsg = ` · موجودی: ${toPersianDigits(desiredStock)} عدد`;
+            }
+          } catch (stockErr) {
+            const stockErrMsg =
+              stockErr instanceof ApiError
+                ? stockErr.message
+                : stockErr instanceof Error
+                  ? stockErr.message
+                  : 'خطا در تغییر موجودی';
+            await loadData(true);
+            setServerError(
+              `مشخصات و قیمت تنوع «${cleaned.sku}» ذخیره شد، اما تغییر موجودی در سرور با خطا مواجه شد: ${stockErrMsg}`
+            );
+            pushToast({
+              tone: 'warning',
+              title: 'مشخصات تنوع ذخیره شد اما موجودی تغییر نکرد',
+              description: stockErrMsg,
+            });
+            return;
           }
         }
 
@@ -791,15 +818,36 @@ export function ProductVariantsSection({
         if (desiredStock > 0) {
           const targetWh = modalWarehouseId || primaryWarehouseId;
           if (targetWh) {
-            await adminApi.createStockMovement({
-              warehouseId: targetWh,
-              variantId: res.variant.id,
-              movementType: 'opening_balance',
-              quantityChange: desiredStock,
-              noteFa: `موجودی اولیه هنگام ایجاد تنوع ${cleaned.sku}`,
-              idempotencyKey: generateIdempotencyKey(),
-            });
-            stockMsg = ` · موجودی اولیه: ${toPersianDigits(desiredStock)} عدد`;
+            try {
+              await adminApi.createStockMovement({
+                warehouseId: targetWh,
+                variantId: res.variant.id,
+                movementType: 'opening_balance',
+                quantityChange: desiredStock,
+                noteFa: `موجودی اولیه هنگام ایجاد تنوع ${cleaned.sku}`,
+                idempotencyKey: generateIdempotencyKey(),
+              });
+              stockMsg = ` · موجودی اولیه: ${toPersianDigits(desiredStock)} عدد`;
+            } catch (stockErr) {
+              const stockErrMsg =
+                stockErr instanceof ApiError
+                  ? stockErr.message
+                  : stockErr instanceof Error
+                    ? stockErr.message
+                    : 'خطا در ثبت موجودی اولیه';
+              setEditingVariant(res.variant);
+              setSkuManuallyEdited(true);
+              await loadData(true);
+              setServerError(
+                `تنوع «${res.variant.sku}» با موجودی ۰ ثبت شد، اما ثبت موجودی در سرور با خطا مواجه شد: ${stockErrMsg}`
+              );
+              pushToast({
+                tone: 'warning',
+                title: 'تنوع ثبت شد اما موجودی اولیه اعمال نشد',
+                description: stockErrMsg,
+              });
+              return;
+            }
           } else {
             pushToast({
               tone: 'warning',
@@ -1230,17 +1278,25 @@ export function ProductVariantsSection({
           priceToman: Math.round(row.priceToman),
           isPublished: true,
         });
-        if (row.initialStock > 0 && targetWh) {
-          await adminApi.createStockMovement({
-            warehouseId: targetWh,
-            variantId: res.variant.id,
-            movementType: 'opening_balance',
-            quantityChange: Math.floor(row.initialStock),
-            noteFa: `موجودی اولیه هنگام ساخت گروهی تنوع ${cleanSku}`,
-            idempotencyKey: generateIdempotencyKey(),
-          });
-        }
         created += 1;
+        if (row.initialStock > 0 && targetWh) {
+          try {
+            await adminApi.createStockMovement({
+              warehouseId: targetWh,
+              variantId: res.variant.id,
+              movementType: 'opening_balance',
+              quantityChange: Math.floor(row.initialStock),
+              noteFa: `موجودی اولیه هنگام ساخت گروهی تنوع ${cleanSku}`,
+              idempotencyKey: generateIdempotencyKey(),
+            });
+          } catch (stockErr) {
+            errs.push(
+              `${cleanSku}: تنوع با موجودی ۰ ساخته شد اما ثبت موجودی خطا داد (${
+                stockErr instanceof ApiError ? stockErr.message : 'خطای سرور'
+              })`
+            );
+          }
+        }
       } catch (err) {
         errs.push(`${cleanSku}: ${err instanceof ApiError ? err.message : 'خطا'}`);
       }

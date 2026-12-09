@@ -1033,9 +1033,36 @@ export const adminApi = {
   async createStockMovement(
     input: StockMovementInput
   ): Promise<{ movement: StockMovement | null }> {
+    const cleanPayload: Record<string, unknown> = {
+      warehouseId: input.warehouseId.trim(),
+      variantId: input.variantId.trim(),
+      movementType: input.movementType,
+      quantityChange: Math.trunc(Number(input.quantityChange)),
+      idempotencyKey: input.idempotencyKey.trim(),
+    };
+    if (input.shelfLocation !== undefined && input.shelfLocation !== null && input.shelfLocation.trim()) {
+      cleanPayload.shelfLocation = input.shelfLocation.trim();
+    }
+    if (
+      input.minStockAlert !== undefined &&
+      input.minStockAlert !== null &&
+      Number.isFinite(Number(input.minStockAlert))
+    ) {
+      cleanPayload.minStockAlert = Math.max(0, Math.floor(Number(input.minStockAlert)));
+    }
+    if (input.referenceType !== undefined && input.referenceType !== null && input.referenceType.trim()) {
+      cleanPayload.referenceType = input.referenceType.trim();
+    }
+    if (input.referenceId !== undefined && input.referenceId !== null && input.referenceId.trim()) {
+      cleanPayload.referenceId = input.referenceId.trim();
+    }
+    if (input.noteFa !== undefined && input.noteFa !== null && input.noteFa.trim()) {
+      cleanPayload.noteFa = input.noteFa.trim();
+    }
+
     const raw = await requestJson<unknown>('/api/admin/stock-movements', {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify(cleanPayload),
     });
     invalidateCachePrefix('warehouse-stock:');
     invalidateCachePrefix('stock-movements:');

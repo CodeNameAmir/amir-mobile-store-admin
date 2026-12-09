@@ -4585,5 +4585,567 @@ export function createAdminPhaseRouter(deps: {
     }
   });
 
+  // =========================================================================
+  // 11. INVENTORY WAREHOUSE STOCK & STOCK MOVEMENTS (Resilient Handlers)
+  // =========================================================================
+  const VALID_MOVEMENT_TYPES = new Set([
+    'opening_balance',
+    'purchase_inflow',
+    'order_sale',
+    'customer_return',
+    'transfer_out',
+    'transfer_in',
+    'inventory_adjustment',
+  ]);
+
+  const mapWarehouseStockRow = (
+    row: any,
+    whMap: Map<string, any>,
+    variantMap: Map<string, any>,
+    productMap: Map<string, any>
+  ) => {
+    const wh = whMap.get(String(row.warehouse_id || ''));
+    const variant = variantMap.get(String(row.variant_id || ''));
+    const productId = String(row.product_id || variant?.product_id || '');
+    const product = productMap.get(productId);
+    const onHand = Number(row.quantity_on_hand ?? 0);
+    const reserved = Number(row.reserved_qty ?? 0);
+    const available = Math.max(0, onHand - reserved);
+    const minAlert = Math.max(0, Number(row.min_stock_alert ?? 3));
+    return {
+      id: String(row.id || ''),
+      warehouseId: String(row.warehouse_id || ''),
+      warehouseCode: String(wh?.code || row.warehouse_code || ''),
+      warehouseNameFa: String(wh?.name_fa || row.warehouse_name_fa || ''),
+      variantId: String(row.variant_id || ''),
+      sku: String(variant?.sku || row.sku || ''),
+      productId,
+      productNameFa: product?.name_fa ? String(product.name_fa) : undefined,
+      partNumber: variant?.part_number ? String(variant.part_number) : null,
+      shelfLocation: row.shelf_location ? String(row.shelf_location) : null,
+      quantityOnHand: onHand,
+      reservedQty: reserved,
+      availableQty: available,
+      minStockAlert: minAlert,
+      isLowStock: available <= minAlert,
+      updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+    };
+  };
+
+  const mapStockMovementRow = (
+    row: any,
+    whMap: Map<string, any>,
+    variantMap: Map<string, any>,
+    productMap: Map<string, any>
+  ) => {
+    const wh = whMap.get(String(row.warehouse_id || ''));
+    const variant = variantMap.get(String(row.variant_id || ''));
+    const productId = String(row.product_id || variant?.product_id || '');
+    const product = productMap.get(productId);
+    return {
+      id: String(row.id || ''),
+      warehouseId: String(row.warehouse_id || ''),
+      warehouseCode: wh?.code ? String(wh.code) : undefined,
+      warehouseNameFa: wh?.name_fa ? String(wh.name_fa) : undefined,
+      variantId: String(row.variant_id || ''),
+      sku: variant?.sku ? String(variant.sku) : undefined,
+      productId: productId || undefined,
+      productNameFa: product?.name_fa ? String(product.name_fa) : undefined,
+      movementType: String(row.movement_type || 'inventory_adjustment'),
+      quantityChange: Math.trunc(Number(row.quantity_change ?? 0)),
+      balanceAfter:
+        row.balance_after !== null && row.balance_after !== undefined
+          ? Number(row.balance_after)
+          : null,
+      shelfLocation: row.shelf_location ? String(row.shelf_location) : null,
+      minStockAlert:
+        row.min_stock_alert !== null && row.min_stock_alert !== undefined
+          ? Number(row.min_stock_alert)
+          : null,
+      referenceType: row.reference_type ? String(row.reference_type) : null,
+      referenceId: row.reference_id ? String(row.reference_id) : null,
+      noteFa: row.note_fa ? String(row.note_fa) : null,
+      idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : null,
+      adminEmail: row.admin_email ? String(row.admin_email) : null,
+      createdAt: String(row.created_at || new Date().toISOString()),
+    };
+  };
+
+  const loadInventoryJoinMaps = async (warehouseIds: string[], variantIds: string[]) => {
+    const cleanWhIds = Array.from(new Set(warehouseIds.filter(Boolean)));
+    const cleanVarIds = Array.from(new Set(variantIds.filter(Boolean)));
+    const [whRes, varRes] = await Promise.all([
+      cleanWhIds.length > 0
+        ? supabase.from('warehouses').select('id, code, name_fa').in('id', cleanWhIds)
+        : Promise.resolve({ data: [] as any[] }),
+      cleanVarIds.length > 0
+        ? supabase.from('product_variants').select('id, product_id, sku, part_number').in('id', cleanVarIds)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+    const whMap = new Map<string, any>((whRes.data || []).map((w: any) => [String(w.id), w]));
+    const variantMap = new Map<string, any>((varRes.data || []).map((v: any) => [String(v.id), v]));
+    const productIds = Array.from(
+      new Set((varRes.data || []).map((v: any) => String(v.product_id || '')).filter(Boolean))
+    );
+    const prodRes =
+      productIds.length > 0
+        ? await supabase.from('products').select('id, name_fa').in('id', productIds)
+        : { data: [] as any[] };
+    const productMap = new Map<string, any>((prodRes.data || []).map((p: any) => [String(p.id), p]));
+    return { whMap, variantMap, productMap };
+  };
+
+  const applyStockMovementResilient = async (params: {
+    warehouseId: string;
+    variantId: string;
+    movementType: string;
+    quantityChange: number;
+    shelfLocation?: string | null;
+    minStockAlert?: number | null;
+    referenceType?: string | null;
+    referenceId?: string | null;
+    noteFa?: string | null;
+    idempotencyKey?: string | null;
+    adminUserId?: string | null;
+    adminEmail?: string | null;
+  }) => {
+    const cleanIdemp = params.idempotencyKey ? String(params.idempotencyKey).trim() : '';
+
+    if (cleanIdemp) {
+      const { data: existingMov } = await supabase
+        .from('stock_movements')
+        .select('*')
+        .eq('idempotency_key', cleanIdemp)
+        .maybeSingle();
+      if (existingMov) {
+        const { data: existingStock } = await supabase
+          .from('warehouse_stock')
+          .select('*')
+          .eq('warehouse_id', params.warehouseId)
+          .eq('variant_id', params.variantId)
+          .maybeSingle();
+        const maps = await loadInventoryJoinMaps([params.warehouseId], [params.variantId]);
+        return {
+          deduplicated: true,
+          movement: mapStockMovementRow(existingMov, maps.whMap, maps.variantMap, maps.productMap),
+          stock: existingStock
+            ? mapWarehouseStockRow(existingStock, maps.whMap, maps.variantMap, maps.productMap)
+            : {
+                id: '',
+                warehouseId: params.warehouseId,
+                warehouseCode: '',
+                warehouseNameFa: '',
+                variantId: params.variantId,
+                sku: '',
+                productId: '',
+                quantityOnHand: 0,
+                reservedQty: 0,
+                availableQty: 0,
+                minStockAlert: 3,
+                isLowStock: false,
+              },
+        };
+      }
+    }
+
+    const [{ data: warehouse, error: whErr }, { data: variant, error: varErr }] = await Promise.all([
+      supabase.from('warehouses').select('id, code, name_fa').eq('id', params.warehouseId).maybeSingle(),
+      supabase
+        .from('product_variants')
+        .select('id, product_id, sku, part_number, available_stock')
+        .eq('id', params.variantId)
+        .maybeSingle(),
+    ]);
+    if (whErr) throw whErr;
+    if (varErr) throw varErr;
+    if (!warehouse) {
+      return { errorStatus: 404, errorMessage: 'انبار انتخاب‌شده در پایگاه داده یافت نشد.' };
+    }
+    if (!variant) {
+      return { errorStatus: 404, errorMessage: 'تنوع کالای انتخاب‌شده یافت نشد.' };
+    }
+
+    const productId = String(variant.product_id || '');
+    const cleanShelf =
+      params.shelfLocation && String(params.shelfLocation).trim() && String(params.shelfLocation).trim() !== 'null'
+        ? String(params.shelfLocation).trim()
+        : null;
+    const cleanMinAlert =
+      params.minStockAlert !== undefined &&
+      params.minStockAlert !== null &&
+      Number.isFinite(Number(params.minStockAlert))
+        ? Math.max(0, Math.floor(Number(params.minStockAlert)))
+        : undefined;
+
+    const { data: existingStockRow, error: stockFetchErr } = await supabase
+      .from('warehouse_stock')
+      .select('*')
+      .eq('warehouse_id', params.warehouseId)
+      .eq('variant_id', params.variantId)
+      .maybeSingle();
+    if (stockFetchErr) throw stockFetchErr;
+
+    const currentOnHand = Number(existingStockRow?.quantity_on_hand ?? 0);
+    const reservedQty = Number(existingStockRow?.reserved_qty ?? 0);
+    const nextOnHand = currentOnHand + params.quantityChange;
+    if (nextOnHand < 0 || nextOnHand < reservedQty) {
+      return {
+        errorStatus: 409,
+        errorMessage: `موجودی قابل فروش انبار کافی نیست (موجودی فعلی: ${currentOnHand}، رزروشده: ${reservedQty}).`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    let savedStockRow: any = null;
+    if (existingStockRow) {
+      const updatePayload: Record<string, unknown> = {
+        quantity_on_hand: nextOnHand,
+        updated_at: nowIso,
+      };
+      if (cleanShelf !== null) updatePayload.shelf_location = cleanShelf;
+      if (cleanMinAlert !== undefined) updatePayload.min_stock_alert = cleanMinAlert;
+      const { data: updatedStock, error: updateErr } = await supabase
+        .from('warehouse_stock')
+        .update(updatePayload)
+        .eq('id', existingStockRow.id)
+        .select('*')
+        .single();
+      if (updateErr) throw updateErr;
+      savedStockRow = updatedStock;
+    } else {
+      const insertStockPayload: Record<string, unknown> = {
+        warehouse_id: params.warehouseId,
+        variant_id: params.variantId,
+        product_id: productId || null,
+        quantity_on_hand: nextOnHand,
+        reserved_qty: 0,
+        shelf_location: cleanShelf,
+        min_stock_alert: cleanMinAlert ?? 3,
+      };
+      let insertRes = await supabase
+        .from('warehouse_stock')
+        .insert(insertStockPayload)
+        .select('*')
+        .single();
+      if (insertRes.error && /product_id/i.test(insertRes.error.message || '')) {
+        const { product_id: _omit, ...withoutProduct } = insertStockPayload;
+        insertRes = await supabase
+          .from('warehouse_stock')
+          .insert(withoutProduct)
+          .select('*')
+          .single();
+      }
+      if (insertRes.error) throw insertRes.error;
+      savedStockRow = insertRes.data;
+    }
+
+    const movementPayload: Record<string, unknown> = {
+      warehouse_id: params.warehouseId,
+      variant_id: params.variantId,
+      product_id: productId || null,
+      movement_type: params.movementType,
+      quantity_change: params.quantityChange,
+      balance_after: nextOnHand,
+      ...(cleanShelf !== null ? { shelf_location: cleanShelf } : {}),
+      ...(cleanMinAlert !== undefined ? { min_stock_alert: cleanMinAlert } : {}),
+      reference_type: params.referenceType || null,
+      reference_id: params.referenceId || null,
+      note_fa: params.noteFa || null,
+      idempotency_key: cleanIdemp || null,
+      admin_email: params.adminEmail || null,
+      created_by: params.adminUserId || null,
+    };
+
+    let movInsert = await supabase
+      .from('stock_movements')
+      .insert(movementPayload)
+      .select('*')
+      .single();
+
+    if (movInsert.error && /column .* does not exist|schema cache/i.test(movInsert.error.message || '')) {
+      const minimalPayload: Record<string, unknown> = {
+        warehouse_id: params.warehouseId,
+        variant_id: params.variantId,
+        movement_type: params.movementType,
+        quantity_change: params.quantityChange,
+        balance_after: nextOnHand,
+        reference_type: params.referenceType || null,
+        reference_id: params.referenceId || null,
+        note_fa: params.noteFa || null,
+        idempotency_key: cleanIdemp || null,
+      };
+      movInsert = await supabase
+        .from('stock_movements')
+        .insert(minimalPayload)
+        .select('*')
+        .single();
+    }
+    if (movInsert.error) throw movInsert.error;
+
+    // Sync product_variants.available_stock & products.stock_count / in_stock (non-fatal if columns differ)
+    try {
+      const { data: variantStockRows } = await supabase
+        .from('warehouse_stock')
+        .select('quantity_on_hand, reserved_qty')
+        .eq('variant_id', params.variantId);
+      const totalVariantAvail = (variantStockRows || []).reduce(
+        (sum: number, r: any) =>
+          sum + Math.max(0, Number(r.quantity_on_hand ?? 0) - Number(r.reserved_qty ?? 0)),
+        0
+      );
+      await supabase
+        .from('product_variants')
+        .update({ available_stock: totalVariantAvail, updated_at: nowIso })
+        .eq('id', params.variantId);
+
+      if (productId) {
+        const { data: prodVariants } = await supabase
+          .from('product_variants')
+          .select('id, available_stock')
+          .eq('product_id', productId);
+        const totalProductStock = (prodVariants || []).reduce(
+          (sum: number, pv: any) => sum + Math.max(0, Number(pv.available_stock ?? 0)),
+          0
+        );
+        await supabase
+          .from('products')
+          .update({
+            stock_count: totalProductStock,
+            in_stock: totalProductStock > 0,
+            updated_at: nowIso,
+          })
+          .eq('id', productId);
+      }
+    } catch {
+      // Do not fail stock movement if aggregate sync encounters schema differences
+    }
+
+    const maps = await loadInventoryJoinMaps([params.warehouseId], [params.variantId]);
+    return {
+      deduplicated: false,
+      movement: mapStockMovementRow(movInsert.data, maps.whMap, maps.variantMap, maps.productMap),
+      stock: mapWarehouseStockRow(savedStockRow, maps.whMap, maps.variantMap, maps.productMap),
+    };
+  };
+
+  router.get('/warehouse-stock', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const warehouseId = typeof req.query.warehouseId === 'string' ? req.query.warehouseId.trim() : '';
+      const variantId = typeof req.query.variantId === 'string' ? req.query.variantId.trim() : '';
+      const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : '';
+      const lowStockOnly = req.query.lowStockOnly === 'true';
+
+      let variantIdsFilter: string[] | null = null;
+      if (productId) {
+        const { data: prodVars } = await supabase
+          .from('product_variants')
+          .select('id')
+          .eq('product_id', productId);
+        variantIdsFilter = (prodVars || []).map((v: any) => String(v.id));
+        if (variantIdsFilter.length === 0) {
+          res.json({ stock: [], total: 0 });
+          return;
+        }
+      }
+
+      let query = supabase.from('warehouse_stock').select('*');
+      if (warehouseId) query = query.eq('warehouse_id', warehouseId);
+      if (variantId) query = query.eq('variant_id', variantId);
+      if (variantIdsFilter) query = query.in('variant_id', variantIdsFilter);
+
+      const { data: rows, error } = await query;
+      if (error) throw error;
+      const list = rows || [];
+      const maps = await loadInventoryJoinMaps(
+        list.map((r: any) => String(r.warehouse_id || '')),
+        list.map((r: any) => String(r.variant_id || ''))
+      );
+      let mapped = list.map((r: any) =>
+        mapWarehouseStockRow(r, maps.whMap, maps.variantMap, maps.productMap)
+      );
+      if (lowStockOnly) {
+        mapped = mapped.filter((item) => item.isLowStock);
+      }
+      res.json({ stock: mapped, total: mapped.length });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/stock-movements', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const warehouseId = typeof req.query.warehouseId === 'string' ? req.query.warehouseId.trim() : '';
+      const variantId = typeof req.query.variantId === 'string' ? req.query.variantId.trim() : '';
+      const movementType =
+        typeof req.query.movementType === 'string' ? req.query.movementType.trim() : '';
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit || 50))));
+
+      let query = supabase
+        .from('stock_movements')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (warehouseId) query = query.eq('warehouse_id', warehouseId);
+      if (variantId) query = query.eq('variant_id', variantId);
+      if (movementType && movementType !== 'all') query = query.eq('movement_type', movementType);
+
+      const { data: rows, error } = await query;
+      if (error) throw error;
+      const list = rows || [];
+      const maps = await loadInventoryJoinMaps(
+        list.map((r: any) => String(r.warehouse_id || '')),
+        list.map((r: any) => String(r.variant_id || ''))
+      );
+      const movements = list.map((r: any) =>
+        mapStockMovementRow(r, maps.whMap, maps.variantMap, maps.productMap)
+      );
+      res.json({ movements, total: movements.length });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/stock-movements', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const b = req.body || {};
+      const warehouseId = String(b.warehouseId || b.warehouse_id || '').trim();
+      const variantId = String(b.variantId || b.variant_id || '').trim();
+      const movementType = String(b.movementType || b.movement_type || '').trim();
+      const quantityChange = Math.trunc(Number(b.quantityChange ?? b.quantity_change));
+
+      if (!warehouseId || !variantId) {
+        res.status(400).json({ error: 'شناسه انبار (warehouseId) و تنوع کالا (variantId) الزامی است.' });
+        return;
+      }
+      if (!VALID_MOVEMENT_TYPES.has(movementType)) {
+        res.status(400).json({ error: 'نوع تراکنش انبار (movementType) معتبر نیست.' });
+        return;
+      }
+      if (!Number.isFinite(quantityChange) || quantityChange === 0) {
+        res.status(400).json({ error: 'مقدار تغییر موجودی (quantityChange) باید عدد صحیح غیرصفر باشد.' });
+        return;
+      }
+
+      const outcome: any = await applyStockMovementResilient({
+        warehouseId,
+        variantId,
+        movementType,
+        quantityChange,
+        shelfLocation:
+          b.shelfLocation !== undefined && b.shelfLocation !== null ? String(b.shelfLocation).trim() : null,
+        minStockAlert:
+          b.minStockAlert !== undefined && b.minStockAlert !== null && Number.isFinite(Number(b.minStockAlert))
+            ? Number(b.minStockAlert)
+            : null,
+        referenceType: b.referenceType ? String(b.referenceType).trim() : null,
+        referenceId: b.referenceId ? String(b.referenceId).trim() : null,
+        noteFa: b.noteFa ? String(b.noteFa).trim() : null,
+        idempotencyKey: b.idempotencyKey ? String(b.idempotencyKey).trim() : null,
+        adminUserId: req.authUser?.id ?? null,
+        adminEmail: req.authUser?.email ?? null,
+      });
+
+      if (outcome.errorStatus) {
+        res.status(outcome.errorStatus).json({ error: outcome.errorMessage });
+        return;
+      }
+
+      if (!outcome.deduplicated) {
+        await logAction(
+          req,
+          'inventory.stock_movement',
+          'warehouse_stock',
+          outcome.stock?.id || variantId,
+          {
+            warehouseId,
+            variantId,
+            movementType,
+            quantityChange,
+            balanceAfter: outcome.movement?.balanceAfter,
+            idempotencyKey: outcome.movement?.idempotencyKey,
+          }
+        );
+      }
+
+      res.status(outcome.deduplicated ? 200 : 201).json(outcome);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/warehouse-transfers', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const b = req.body || {};
+      const fromWarehouseId = String(b.fromWarehouseId || b.from_warehouse_id || '').trim();
+      const toWarehouseId = String(b.toWarehouseId || b.to_warehouse_id || '').trim();
+      const variantId = String(b.variantId || b.variant_id || '').trim();
+      const quantity = Math.trunc(Number(b.quantity));
+      const baseKey = b.idempotencyKey ? String(b.idempotencyKey).trim() : '';
+
+      if (!fromWarehouseId || !toWarehouseId || !variantId) {
+        res.status(400).json({ error: 'انبار مبدا، انبار مقصد و تنوع کالا الزامی است.' });
+        return;
+      }
+      if (fromWarehouseId === toWarehouseId) {
+        res.status(400).json({ error: 'انبار مبدا و مقصد نمی‌توانند یکسان باشند.' });
+        return;
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        res.status(400).json({ error: 'تعداد انتقال باید عدد صحیح بزرگ‌تر از صفر باشد.' });
+        return;
+      }
+
+      const outOutcome: any = await applyStockMovementResilient({
+        warehouseId: fromWarehouseId,
+        variantId,
+        movementType: 'transfer_out',
+        quantityChange: -quantity,
+        referenceType: 'warehouse_transfer',
+        referenceId: b.referenceId ? String(b.referenceId).trim() : null,
+        noteFa: b.noteFa ? String(b.noteFa).trim() : 'انتقال بین انبارها (خروج از مبدا)',
+        idempotencyKey: baseKey ? `${baseKey}:out` : null,
+        adminUserId: req.authUser?.id ?? null,
+        adminEmail: req.authUser?.email ?? null,
+      });
+      if (outOutcome.errorStatus) {
+        res.status(outOutcome.errorStatus).json({ error: outOutcome.errorMessage });
+        return;
+      }
+
+      const inOutcome: any = await applyStockMovementResilient({
+        warehouseId: toWarehouseId,
+        variantId,
+        movementType: 'transfer_in',
+        quantityChange: quantity,
+        referenceType: 'warehouse_transfer',
+        referenceId: b.referenceId ? String(b.referenceId).trim() : null,
+        noteFa: b.noteFa ? String(b.noteFa).trim() : 'انتقال بین انبارها (ورود به مقصد)',
+        idempotencyKey: baseKey ? `${baseKey}:in` : null,
+        adminUserId: req.authUser?.id ?? null,
+        adminEmail: req.authUser?.email ?? null,
+      });
+      if (inOutcome.errorStatus) {
+        res.status(inOutcome.errorStatus).json({ error: inOutcome.errorMessage });
+        return;
+      }
+
+      await logAction(req, 'inventory.warehouse_transfer', 'warehouse_stock', variantId, {
+        fromWarehouseId,
+        toWarehouseId,
+        variantId,
+        quantity,
+      });
+
+      res.status(201).json({
+        outboundMovementId: outOutcome.movement?.id,
+        inboundMovementId: inOutcome.movement?.id,
+        fromBalanceAfter: outOutcome.movement?.balanceAfter,
+        toBalanceAfter: inOutcome.movement?.balanceAfter,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

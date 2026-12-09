@@ -2018,9 +2018,59 @@ test('adminApi listOrders and createOrder send and parse shippingCarrier, paymen
   }
 });
 
+test('adminApi.createStockMovement omits null or blank optional fields and preserves valid payload fields', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
 
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof init?.body === 'string') {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    }
+    return new Response(
+      JSON.stringify({
+        movement: {
+          id: 'mov-1',
+          warehouseId: 'wh-1',
+          variantId: 'var-1',
+          movementType: 'opening_balance',
+          quantityChange: 5,
+          balanceAfter: 5,
+          createdAt: '2026-12-09T10:00:00Z',
+        },
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
 
+  try {
+    const res = await adminApi.createStockMovement({
+      warehouseId: ' wh-1 ',
+      variantId: ' var-1 ',
+      movementType: 'opening_balance',
+      quantityChange: 5.9,
+      shelfLocation: null,
+      minStockAlert: null,
+      referenceType: '   ',
+      referenceId: null,
+      noteFa: ' موجودی اولیه ',
+      idempotencyKey: ' key-1 ',
+    });
 
-
-
-
+    assert.equal(res.movement?.id, 'mov-1');
+    assert.equal(bodies.length, 1);
+    const sent = bodies[0];
+    assert.equal(sent.warehouseId, 'wh-1');
+    assert.equal(sent.variantId, 'var-1');
+    assert.equal(sent.quantityChange, 5);
+    assert.equal(sent.noteFa, 'موجودی اولیه');
+    assert.equal(sent.idempotencyKey, 'key-1');
+    assert.equal('shelfLocation' in sent, false);
+    assert.equal('minStockAlert' in sent, false);
+    assert.equal('referenceType' in sent, false);
+    assert.equal('referenceId' in sent, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});

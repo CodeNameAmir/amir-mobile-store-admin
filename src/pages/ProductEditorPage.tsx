@@ -888,14 +888,22 @@ export function ProductEditorPage({ mode, productId }: ProductEditorPageProps) {
               createdVariantsCount += 1;
               const targetWh = warehouseId || fallbackWarehouseId;
               if (initialStock > 0 && targetWh) {
-                await adminApi.createStockMovement({
-                  warehouseId: targetWh,
-                  variantId: createdVar.variant.id,
-                  movementType: 'opening_balance',
-                  quantityChange: Math.floor(initialStock),
-                  noteFa: `موجودی اولیه هنگام ایجاد محصول و تنوع ${variantPayload.sku}`,
-                  idempotencyKey: generateIdempotencyKey(),
-                });
+                try {
+                  await adminApi.createStockMovement({
+                    warehouseId: targetWh,
+                    variantId: createdVar.variant.id,
+                    movementType: 'opening_balance',
+                    quantityChange: Math.floor(initialStock),
+                    noteFa: `موجودی اولیه هنگام ایجاد محصول و تنوع ${variantPayload.sku}`,
+                    idempotencyKey: generateIdempotencyKey(),
+                  });
+                } catch (stockErr) {
+                  variantErrors.push(
+                    `${variantPayload.sku}: تنوع ایجاد شد (موجودی ۰) اما ثبت موجودی خطا داد (${
+                      stockErr instanceof ApiError ? stockErr.message : 'خطای سرور'
+                    })`
+                  );
+                }
               }
             } catch (err) {
               variantErrors.push(
