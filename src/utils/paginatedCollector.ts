@@ -21,8 +21,16 @@ export async function collectAllPaginatedItems<T>(
     }
   }
 
-  const safeTotalPages = Math.min(Math.max(1, firstBatch.totalPages || 1), maxPages);
-  if (safeTotalPages <= 1 || (firstBatch.items || []).length === 0) {
+  const rawCount = firstBatch.items?.length ?? 0;
+  const inferredPages =
+    rawCount > 0 && firstBatch.total > rawCount
+      ? Math.ceil(firstBatch.total / rawCount)
+      : 1;
+  const safeTotalPages = Math.min(
+    Math.max(1, firstBatch.totalPages || 1, inferredPages),
+    maxPages
+  );
+  if (safeTotalPages <= 1 || rawCount === 0) {
     return Array.from(byKey.values());
   }
 

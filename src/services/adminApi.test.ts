@@ -2074,3 +2074,75 @@ test('adminApi.createStockMovement omits null or blank optional fields and prese
     clearAllAdminCache();
   }
 });
+
+test('adminApi.listOrders sends limit alongside pageSize and parses limit-based pagination on page 2', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+
+  const sampleOrders = Array.from({ length: 18 }, (_, idx) => ({
+    id: `ord-${idx + 1}`,
+    orderCode: `AMS-${1001 + idx}`,
+    customerName: `مشتری ${idx + 1}`,
+    customerPhone: '09120000000',
+    city: 'تهران',
+    shippingAddress: 'خیابان ولیعصر',
+    postalCode: '1234567890',
+    deliverySlot: 'express',
+    totalAmount: 1_000_000,
+    status: 'paid',
+    items: [],
+    createdAt: '2026-12-09T10:00:00Z',
+  }));
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const parsedUrl = new URL(url, 'http://localhost');
+    requests.push(`${parsedUrl.pathname}${parsedUrl.search}`);
+
+    if (parsedUrl.pathname === '/api/admin/orders') {
+      const page = Number(parsedUrl.searchParams.get('page') || 1);
+      const limit = Number(parsedUrl.searchParams.get('limit') || 50);
+      const offset = (page - 1) * limit;
+      return new Response(
+        JSON.stringify({
+          orders: sampleOrders.slice(offset, offset + limit),
+          total: sampleOrders.length,
+          page,
+          limit,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: 'Not Found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const page1 = await adminApi.listOrders({ page: 1, pageSize: 12 });
+    const page2 = await adminApi.listOrders({ page: 2, pageSize: 12 });
+
+    assert.ok(requests[0].includes('page=1'));
+    assert.ok(requests[0].includes('pageSize=12'));
+    assert.ok(requests[0].includes('limit=12'));
+
+    assert.equal(page1.items.length, 12);
+    assert.equal(page1.total, 18);
+    assert.equal(page1.pageSize, 12);
+    assert.equal(page1.totalPages, 2);
+
+    assert.equal(page2.items.length, 6);
+    assert.equal(page2.items[0].orderCode, 'AMS-1013');
+    assert.equal(page2.items[5].orderCode, 'AMS-1018');
+    assert.equal(page2.page, 2);
+    assert.equal(page2.pageSize, 12);
+    assert.equal(page2.totalPages, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+

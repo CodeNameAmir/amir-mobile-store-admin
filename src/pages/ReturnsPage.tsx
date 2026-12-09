@@ -137,6 +137,8 @@ export function ReturnsPage() {
       const firstItems = Array.isArray(res.items) ? res.items : [];
       const hasMismatch =
         firstItems.length > pageSize ||
+        (firstItems.length === 0 && res.total > 0) ||
+        (res.pageSize !== pageSize && res.total > pageSize) ||
         (res.page !== page && res.total > firstItems.length) ||
         firstItems.some((row) => !matchesReturnFilter(row, false)) ||
         (Boolean(debouncedSearch) && firstItems.length === 0);

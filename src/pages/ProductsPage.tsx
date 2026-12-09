@@ -251,6 +251,8 @@ export function ProductsPage() {
 
           const hasServerMismatch =
             firstItems.length > pageSize ||
+            (firstItems.length === 0 && firstRes.total > 0) ||
+            (firstRes.pageSize !== pageSize && firstRes.total > pageSize) ||
             (firstRes.page !== page && firstRes.total > firstItems.length) ||
             isSortViolated ||
             firstItems.some(

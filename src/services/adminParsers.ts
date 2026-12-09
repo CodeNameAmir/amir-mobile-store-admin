@@ -2791,7 +2791,9 @@ export function parsePaginatedResponse<T>(
     Math.floor(toFiniteNumber(paginationObj.total, allItems.length))
   );
   const page = Math.max(1, Math.floor(toFiniteNumber(paginationObj.page, 1)));
-  const explicitPageSize = toOptionalFiniteNumber(paginationObj.pageSize ?? paginationObj.page_size);
+  const explicitPageSize = toOptionalFiniteNumber(
+    paginationObj.pageSize ?? paginationObj.page_size ?? paginationObj.limit
+  );
   const inferredPageSize =
     explicitPageSize !== null
       ? explicitPageSize

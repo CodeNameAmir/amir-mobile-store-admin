@@ -946,11 +946,11 @@ import {
   apiNotFoundJsonHandler,
 } from './express-admin-phase-routes.ts';
 
-// ۱. الزامی: روتر فازها را پیش از مسیرهای قدیمی‌تر `/customers` و زیر روتر احراز هویت‌شده ادمین مونت کنید
-// تا مسیرهای `PATCH /customers/:id/role`، `PUT /customers/:id/roles` (ذخیره در auth_user_roles) و `GET /customers/:id` سایه (Shadow) نشوند:
-adminRouter.use(createAdminPhaseRouter({ supabase }));
-// سپس در صورت نیاز بقیه مسیرهای اختصاصی را روی adminRouter تعریف کنید:
-app.use('/api/admin', adminRouter);
+// ۱. الزامی: روتر فازها را پیش از createAdminRouter مونت کنید
+// تا مسیرهای `POST /stock-movements`، `GET /warehouse-stock`، `PATCH /customers/:id/role` و `PUT /customers/:id/roles` سایه (Shadow) نشوند:
+const phaseRouter = createAdminPhaseRouter({ supabase });
+const legacyAdminRouter = createAdminRouter(storage, { onStockRestocked: triggerBackInStockAlerts });
+app.use('/api/admin', requireAuth, requireAdmin, phaseRouter, legacyAdminRouter);
 
 // ۲. مونت کردن مسیر اعتبارسنجی کد تخفیف ویترین (محاسبه فقط روی کالاهای مجاز allowed_product_ids):
 app.use('/api/coupons', createPublicCouponRouter({ supabase }));

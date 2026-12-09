@@ -47,12 +47,25 @@ ALTER TABLE public.warehouse_stock
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
--- Backfill product_id on any existing warehouse_stock rows
-UPDATE public.warehouse_stock ws
-SET product_id = pv.product_id::text
-FROM public.product_variants pv
-WHERE ws.variant_id = pv.id
-  AND (ws.product_id IS NULL OR btrim(ws.product_id) = '');
+-- Backfill product_id on warehouse_stock only when compatible with column type
+DO $$
+DECLARE
+  v_ws_type text;
+BEGIN
+  SELECT data_type INTO v_ws_type
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'warehouse_stock' AND column_name = 'product_id';
+
+  IF v_ws_type IN ('text', 'character varying') THEN
+    UPDATE public.warehouse_stock ws
+    SET product_id = pv.product_id::text
+    FROM public.product_variants pv
+    WHERE ws.variant_id = pv.id
+      AND (ws.product_id IS NULL OR btrim(ws.product_id::text) = '');
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
 
 -- Ensure UNIQUE (warehouse_id, variant_id) exists for ON CONFLICT upserts
 DO $$
@@ -130,29 +143,44 @@ ALTER TABLE public.stock_movements
     )
   );
 
--- Drop restrictive NOT NULL on product_id / created_by / admin_email if legacy schema set them
+-- Drop restrictive NOT NULL constraints & stale auth.users FKs (admin.id comes from public.app_users)
 DO $$
+DECLARE
+  r record;
 BEGIN
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'warehouse_stock' AND column_name = 'product_id' AND is_nullable = 'NO'
-  ) THEN
-    ALTER TABLE public.warehouse_stock ALTER COLUMN product_id DROP NOT NULL;
-  END IF;
+  FOR r IN
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND (
+        (table_name = 'warehouse_stock' AND column_name IN ('product_id', 'shelf_location'))
+        OR (
+          table_name = 'stock_movements'
+          AND column_name IN (
+            'product_id', 'shelf_location', 'min_stock_alert',
+            'reference_type', 'reference_id', 'note_fa',
+            'idempotency_key', 'admin_email', 'created_by'
+          )
+        )
+      )
+      AND is_nullable = 'NO'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.table_name, r.column_name);
+  END LOOP;
 
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'stock_movements' AND column_name = 'product_id' AND is_nullable = 'NO'
-  ) THEN
-    ALTER TABLE public.stock_movements ALTER COLUMN product_id DROP NOT NULL;
-  END IF;
-
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'stock_movements' AND column_name = 'created_by' AND is_nullable = 'NO'
-  ) THEN
-    ALTER TABLE public.stock_movements ALTER COLUMN created_by DROP NOT NULL;
-  END IF;
+  -- Drop any FK on stock_movements.created_by (e.g. referencing auth.users instead of app_users)
+  FOR r IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON c.conrelid = t.oid
+    JOIN pg_namespace n ON t.relnamespace = n.oid
+    WHERE n.nspname = 'public'
+      AND t.relname = 'stock_movements'
+      AND c.contype = 'f'
+      AND pg_get_constraintdef(c.oid) ILIKE '%created_by%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.stock_movements DROP CONSTRAINT IF EXISTS %I', r.conname);
+  END LOOP;
 END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_movements_idempotency_unique
@@ -164,19 +192,40 @@ CREATE INDEX IF NOT EXISTS idx_stock_movements_variant_created
 
 ALTER TABLE public.stock_movements ENABLE ROW LEVEL SECURITY;
 
--- 5. Auto-populate product_id on warehouse_stock and stock_movements inserts
+-- 5. Safe, type-resilient auto-populate trigger for product_id (never fails inserts)
 CREATE OR REPLACE FUNCTION public.ams_fill_inventory_product_id()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_prod_id text;
+  v_col_type text;
 BEGIN
-  IF NEW.product_id IS NULL OR btrim(NEW.product_id) = '' THEN
+  IF NEW.product_id IS NULL OR btrim(NEW.product_id::text) = '' THEN
     SELECT pv.product_id::text
-    INTO NEW.product_id
+    INTO v_prod_id
     FROM public.product_variants pv
     WHERE pv.id = NEW.variant_id
     LIMIT 1;
+
+    IF v_prod_id IS NOT NULL AND btrim(v_prod_id) <> '' THEN
+      SELECT data_type INTO v_col_type
+      FROM information_schema.columns
+      WHERE table_schema = TG_TABLE_SCHEMA
+        AND table_name = TG_TABLE_NAME
+        AND column_name = 'product_id';
+
+      IF v_col_type = 'uuid' THEN
+        IF v_prod_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+          NEW.product_id := v_prod_id::uuid;
+        END IF;
+      ELSE
+        NEW.product_id := v_prod_id;
+      END IF;
+    END IF;
   END IF;
+  RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
   RETURN NEW;
 END;
 $$;
@@ -193,7 +242,7 @@ CREATE TRIGGER trg_stock_movements_fill_product_id
   FOR EACH ROW
   EXECUTE FUNCTION public.ams_fill_inventory_product_id();
 
--- 6. Hardened atomic stock movement RPC (populates product_id and syncs variant/product totals)
+-- 6. Hardened atomic stock movement RPC (type-safe & syncs variant/product totals)
 CREATE OR REPLACE FUNCTION public.ams_apply_stock_movement(
   p_warehouse_id uuid,
   p_variant_id uuid,
@@ -209,6 +258,7 @@ CREATE OR REPLACE FUNCTION public.ams_apply_stock_movement(
 ) RETURNS public.stock_movements
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   v_existing public.stock_movements;
@@ -246,12 +296,12 @@ BEGIN
     RAISE EXCEPTION 'انبار انتخاب‌شده یافت نشد.' USING errcode = 'P0002';
   END IF;
 
+  -- Omit product_id here so trigger trg_warehouse_stock_fill_product_id handles uuid/text safely
   INSERT INTO public.warehouse_stock (
-    warehouse_id, variant_id, product_id, quantity_on_hand, reserved_qty, shelf_location, min_stock_alert
+    warehouse_id, variant_id, quantity_on_hand, reserved_qty, shelf_location, min_stock_alert
   ) VALUES (
     p_warehouse_id,
     p_variant_id,
-    v_product_id,
     0,
     0,
     NULLIF(btrim(coalesce(p_shelf_location, '')), ''),
@@ -272,19 +322,18 @@ BEGIN
 
   UPDATE public.warehouse_stock
   SET quantity_on_hand = v_new_qty,
-      product_id = coalesce(product_id, v_product_id),
       shelf_location = coalesce(NULLIF(btrim(coalesce(p_shelf_location, '')), ''), shelf_location),
       min_stock_alert = coalesce(p_min_stock_alert, min_stock_alert),
       updated_at = now()
   WHERE id = v_stock.id;
 
+  -- Omit product_id here so trigger trg_stock_movements_fill_product_id handles uuid/text safely
   INSERT INTO public.stock_movements (
-    warehouse_id, variant_id, product_id, movement_type, quantity_change, balance_after,
+    warehouse_id, variant_id, movement_type, quantity_change, balance_after,
     shelf_location, min_stock_alert, reference_type, reference_id, note_fa, idempotency_key, admin_email
   ) VALUES (
     p_warehouse_id,
     p_variant_id,
-    v_product_id,
     p_movement_type,
     p_quantity_change,
     v_new_qty,
@@ -298,29 +347,39 @@ BEGIN
   )
   RETURNING * INTO v_movement;
 
-  SELECT coalesce(sum(greatest(0, ws.quantity_on_hand - ws.reserved_qty)), 0)::integer
-  INTO v_variant_avail
-  FROM public.warehouse_stock ws
-  WHERE ws.variant_id = p_variant_id;
+  BEGIN
+    SELECT coalesce(sum(greatest(0, ws.quantity_on_hand - ws.reserved_qty)), 0)::integer
+    INTO v_variant_avail
+    FROM public.warehouse_stock ws
+    WHERE ws.variant_id = p_variant_id;
 
-  UPDATE public.product_variants
-  SET available_stock = v_variant_avail,
-      updated_at = now()
-  WHERE id = p_variant_id;
-
-  IF v_product_id IS NOT NULL AND btrim(v_product_id) <> '' THEN
-    SELECT coalesce(sum(greatest(0, pv.available_stock)), 0)::integer
-    INTO v_product_stock
-    FROM public.product_variants pv
-    WHERE pv.product_id::text = v_product_id;
-
-    UPDATE public.products
-    SET stock_count = v_product_stock,
-        in_stock = (v_product_stock > 0),
+    UPDATE public.product_variants
+    SET available_stock = v_variant_avail,
         updated_at = now()
-    WHERE id::text = v_product_id;
-  END IF;
+    WHERE id = p_variant_id;
+
+    IF v_product_id IS NOT NULL AND btrim(v_product_id) <> '' THEN
+      SELECT coalesce(sum(greatest(0, pv.available_stock)), 0)::integer
+      INTO v_product_stock
+      FROM public.product_variants pv
+      WHERE pv.product_id::text = v_product_id;
+
+      UPDATE public.products
+      SET stock_count = v_product_stock,
+          in_stock = (v_product_stock > 0),
+          updated_at = now()
+      WHERE id::text = v_product_id;
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
 
   RETURN v_movement;
 END;
 $$;
+
+GRANT EXECUTE ON FUNCTION public.ams_apply_stock_movement(
+  uuid, uuid, text, integer, text, integer, text, text, text, text, text
+) TO service_role;
+
+NOTIFY pgrst, 'reload schema';

@@ -248,6 +248,8 @@ export function OrdersPage() {
           const firstItems = Array.isArray(firstRes.items) ? firstRes.items : [];
           const hasServerMismatch =
             firstItems.length > pageSize ||
+            (firstItems.length === 0 && firstRes.total > 0) ||
+            (firstRes.pageSize !== pageSize && firstRes.total > pageSize) ||
             (firstRes.page !== page && firstRes.total > firstItems.length) ||
             firstItems.some(
               (o) =>

@@ -4827,7 +4827,12 @@ export function createAdminPhaseRouter(deps: {
         .insert(insertStockPayload)
         .select('*')
         .single();
-      if (insertRes.error && /product_id/i.test(insertRes.error.message || '')) {
+      if (
+        insertRes.error &&
+        /product_id|invalid input syntax|foreign key|violates|schema cache/i.test(
+          insertRes.error.message || ''
+        )
+      ) {
         const { product_id: _omit, ...withoutProduct } = insertStockPayload;
         insertRes = await supabase
           .from('warehouse_stock')
@@ -4862,7 +4867,12 @@ export function createAdminPhaseRouter(deps: {
       .select('*')
       .single();
 
-    if (movInsert.error && /column .* does not exist|schema cache/i.test(movInsert.error.message || '')) {
+    if (
+      movInsert.error &&
+      /column .* does not exist|schema cache|foreign key|invalid input syntax|violates/i.test(
+        movInsert.error.message || ''
+      )
+    ) {
       const minimalPayload: Record<string, unknown> = {
         warehouse_id: params.warehouseId,
         variant_id: params.variantId,

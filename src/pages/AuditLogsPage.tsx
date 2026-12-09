@@ -152,6 +152,8 @@ export function AuditLogsPage() {
         const firstItems = Array.isArray(res.items) ? res.items : [];
         const hasMismatch =
           firstItems.length > pageSize ||
+          (firstItems.length === 0 && res.total > 0) ||
+          (res.pageSize !== pageSize && res.total > pageSize) ||
           (res.page !== page && res.total > firstItems.length) ||
           firstItems.some((row) => !matchesAuditLogFilter(row, hasDateFilter)) ||
           (Boolean(debouncedSearch.trim()) && firstItems.length === 0);

@@ -490,6 +490,7 @@ export const adminApi = {
       dateTo: params.dateTo || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/products${qs}`);
     return parsePaginatedResponse(
@@ -1123,6 +1124,7 @@ export const adminApi = {
       dateTo: params.dateTo || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/orders${qs}`);
     return parsePaginatedResponse(
@@ -1321,6 +1323,7 @@ export const adminApi = {
       role: params.role === 'all' ? undefined : params.role,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/customers${qs}`);
     return parsePaginatedResponse(
@@ -1566,6 +1569,11 @@ export const adminApi = {
       dateTo: params.dateTo || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
+      offset:
+        params.page !== undefined && params.pageSize !== undefined
+          ? Math.max(0, (Math.floor(params.page) - 1) * Math.floor(params.pageSize))
+          : undefined,
     });
     const raw = await requestJson<unknown>(`/api/admin/audit-logs${qs}`);
     return parsePaginatedResponse(
@@ -1687,6 +1695,7 @@ export const adminApi = {
       status: params.status === 'all' ? undefined : params.status,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/tickets${qs}`, method: 'GET' },
@@ -1770,6 +1779,7 @@ export const adminApi = {
       productId: params.productId || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/reviews${qs}`, method: 'GET' },
@@ -1827,6 +1837,7 @@ export const adminApi = {
       search: params.search,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/newsletter${qs}`, method: 'GET' },
@@ -1900,6 +1911,7 @@ export const adminApi = {
           : undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/payments${qs}`);
     return parsePaginatedResponse(
@@ -1971,6 +1983,7 @@ export const adminApi = {
       status: params.status && params.status !== 'all' ? params.status : undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/returns${qs}`);
     return parsePaginatedResponse(
@@ -2279,6 +2292,7 @@ export const adminApi = {
       productId: params.productId || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestJson<unknown>(`/api/admin/imei${qs}`);
     return parsePaginatedResponse(
@@ -2346,6 +2360,7 @@ export const adminApi = {
       published: params.published && params.published !== 'all' ? params.published : undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
 
     const paths = [
@@ -2561,6 +2576,7 @@ export const adminApi = {
           search: params.search || undefined,
           page: params.page,
           pageSize: params.pageSize,
+          limit: params.pageSize,
         })
       : '';
     const raw = await requestWithRouteFallbacks<unknown>([
@@ -2814,6 +2830,7 @@ export const adminApi = {
       productId: params.productId || undefined,
       page: params.page,
       pageSize: params.pageSize,
+      limit: params.pageSize,
     });
     const raw = await requestWithRouteFallbacks<unknown>([
       { path: `/api/admin/back-in-stock${qs}`, method: 'GET' },

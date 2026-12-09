@@ -191,6 +191,8 @@ export function CustomersPage() {
         const firstItems = Array.isArray(res.items) ? res.items : [];
         const hasMismatch =
           firstItems.length > pageSize ||
+          (firstItems.length === 0 && res.total > 0) ||
+          (res.pageSize !== pageSize && res.total > pageSize) ||
           (res.page !== page && res.total > firstItems.length) ||
           firstItems.some((row) => !matchesCustomerFilter(row, false)) ||
           (Boolean(debouncedSearch.trim()) && firstItems.length === 0);

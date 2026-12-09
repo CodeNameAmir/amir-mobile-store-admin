@@ -185,3 +185,27 @@ test('collectAllPaginatedItems deduplicates and stops early when backend ignores
   assert.equal(collected.length, 3);
   assert.equal(fetchCalls, 2);
 });
+
+test('collectAllPaginatedItems collects remaining pages when backend caps limit and under-reports totalPages', async () => {
+  const allRows = Array.from({ length: 75 }, (_, idx) => ({ id: `o-${idx + 1}` }));
+  let fetchCalls = 0;
+
+  const collected = await collectAllPaginatedItems(
+    async (page) => {
+      fetchCalls += 1;
+      const start = (page - 1) * 50;
+      return {
+        items: allRows.slice(start, start + 50),
+        total: 75,
+        page,
+        pageSize: 100,
+        totalPages: 1,
+      };
+    },
+    (row) => row.id
+  );
+
+  assert.equal(collected.length, 75);
+  assert.equal(fetchCalls, 2);
+});
+
