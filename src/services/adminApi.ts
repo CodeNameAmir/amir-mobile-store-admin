@@ -192,6 +192,8 @@ export interface OrderListParams {
   search?: string;
   status?: OrderStatus | 'all';
   deliverySlot?: DeliverySlot | 'all';
+  shippingCarrier?: string | 'all';
+  paymentMethod?: string | 'all';
   page?: number;
   pageSize?: number;
 }
@@ -1074,6 +1076,8 @@ export const adminApi = {
       search: params.search,
       status: params.status === 'all' ? undefined : params.status,
       deliverySlot: params.deliverySlot === 'all' ? undefined : params.deliverySlot,
+      shippingCarrier: params.shippingCarrier === 'all' ? undefined : params.shippingCarrier,
+      paymentMethod: params.paymentMethod === 'all' ? undefined : params.paymentMethod,
       page: params.page,
       pageSize: params.pageSize,
     });

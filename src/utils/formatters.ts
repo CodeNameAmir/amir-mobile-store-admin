@@ -213,33 +213,96 @@ export const DELIVERY_SLOT_LABELS: Record<DeliverySlot, string> = {
   standard: 'ارسال استاندارد',
 };
 
+export interface ShippingMethodLookupItem {
+  id?: string;
+  code: string;
+  label?: string;
+  nameFa?: string;
+  deliverySlot?: DeliverySlot;
+  isActive?: boolean;
+}
+
+export interface PaymentMethodLookupItem {
+  id: string;
+  label: string;
+  isActive?: boolean;
+}
+
+export const STANDARD_SHIPPING_CARRIERS: ReadonlyArray<{
+  code: 'tehran_courier' | 'tipax' | 'pishtaz';
+  label: string;
+  shortLabel: string;
+  deliverySlot: DeliverySlot;
+}> = [
+  {
+    code: 'tehran_courier',
+    label: 'پیک موتوری فوری شهر تهران',
+    shortLabel: 'پیک فوری تهران',
+    deliverySlot: 'express',
+  },
+  {
+    code: 'tipax',
+    label: 'تیپاکس (ارسال سریع بین‌شهری)',
+    shortLabel: 'تیپاکس',
+    deliverySlot: 'standard',
+  },
+  {
+    code: 'pishtaz',
+    label: 'پست پیشتاز شرکت ملی پست',
+    shortLabel: 'پست پیشتاز',
+    deliverySlot: 'standard',
+  },
+];
+
+export const STANDARD_PAYMENT_METHODS: ReadonlyArray<{
+  code: 'online_demo' | 'snappay_demo' | 'cod_demo';
+  label: string;
+  shortLabel: string;
+}> = [
+  {
+    code: 'online_demo',
+    label: 'پرداخت آنلاین اینترنتی',
+    shortLabel: 'پرداخت آنلاین',
+  },
+  {
+    code: 'snappay_demo',
+    label: 'اسنپ‌پی (۴ قسط ماهانه)',
+    shortLabel: 'اسنپ‌پی',
+  },
+  {
+    code: 'cod_demo',
+    label: 'پرداخت در محل هنگام تحویل',
+    shortLabel: 'پرداخت در محل',
+  },
+];
+
 export const SHIPPING_METHOD_LABELS: Record<string, { label: string; shortLabel: string }> = {
   tehran_courier: {
-    label: 'پیک اکسپرس اختصاصی تهران',
-    shortLabel: 'پیک اختصاصی تهران',
+    label: 'پیک موتوری فوری شهر تهران',
+    shortLabel: 'پیک فوری تهران',
   },
   courier: {
-    label: 'پیک اکسپرس اختصاصی',
-    shortLabel: 'پیک اختصاصی',
+    label: 'پیک موتوری فوری شهر تهران',
+    shortLabel: 'پیک فوری تهران',
   },
   peyk: {
-    label: 'پیک موتوری اختصاصی',
-    shortLabel: 'پیک اختصاصی',
+    label: 'پیک موتوری فوری شهر تهران',
+    shortLabel: 'پیک فوری تهران',
   },
   tipax: {
-    label: 'ارسال سریع تیپاکس',
+    label: 'تیپاکس (ارسال سریع بین‌شهری)',
     shortLabel: 'تیپاکس',
   },
   pishtaz: {
-    label: 'پست پیشتاز سراسر کشور',
+    label: 'پست پیشتاز شرکت ملی پست',
     shortLabel: 'پست پیشتاز',
   },
   post_pishtaz: {
-    label: 'پست پیشتاز سراسر کشور',
+    label: 'پست پیشتاز شرکت ملی پست',
     shortLabel: 'پست پیشتاز',
   },
   post: {
-    label: 'پست پیشتاز',
+    label: 'پست پیشتاز شرکت ملی پست',
     shortLabel: 'پست پیشتاز',
   },
   in_person: {
@@ -253,113 +316,247 @@ export const SHIPPING_METHOD_LABELS: Record<string, { label: string; shortLabel:
 };
 
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  online_demo: 'پرداخت آنلاین بانکی (شاپرک)',
-  online: 'پرداخت آنلاین بانکی',
-  shaparak: 'درگاه آنلاین شاپرک',
-  zarinpal: 'درگاه آنلاین زرین‌پال',
-  gateway: 'درگاه پرداخت اینترنتی',
-  snappay_demo: 'پرداخت اقساطی اسنپ‌پی',
-  snappay: 'پرداخت اقساطی اسنپ‌پی',
-  installment: 'پرداخت اقساطی',
-  cod_demo: 'پرداخت در محل (هنگام تحویل)',
-  cod: 'پرداخت در محل',
-  cash_on_delivery: 'پرداخت در محل',
+  online_demo: 'پرداخت آنلاین اینترنتی',
+  online: 'پرداخت آنلاین اینترنتی',
+  shaparak: 'پرداخت آنلاین اینترنتی',
+  zarinpal: 'پرداخت آنلاین اینترنتی',
+  gateway: 'پرداخت آنلاین اینترنتی',
+  snappay_demo: 'اسنپ‌پی (۴ قسط ماهانه)',
+  snappay: 'اسنپ‌پی (۴ قسط ماهانه)',
+  installment: 'اسنپ‌پی (۴ قسط ماهانه)',
+  cod_demo: 'پرداخت در محل هنگام تحویل',
+  cod: 'پرداخت در محل هنگام تحویل',
+  cash_on_delivery: 'پرداخت در محل هنگام تحویل',
   wallet: 'کیف پول فروشگاه',
   card_to_card: 'کارت به کارت / واریز بانکی',
   bank_transfer: 'واریز بانکی',
 };
 
+const PAYMENT_METHOD_SHORT_LABELS: Record<string, string> = {
+  online_demo: 'پرداخت آنلاین',
+  online: 'پرداخت آنلاین',
+  shaparak: 'پرداخت آنلاین',
+  zarinpal: 'پرداخت آنلاین',
+  gateway: 'پرداخت آنلاین',
+  snappay_demo: 'اسنپ‌پی',
+  snappay: 'اسنپ‌پی',
+  installment: 'اسنپ‌پی',
+  cod_demo: 'پرداخت در محل',
+  cod: 'پرداخت در محل',
+  cash_on_delivery: 'پرداخت در محل',
+  wallet: 'کیف پول',
+  card_to_card: 'کارت به کارت',
+  bank_transfer: 'واریز بانکی',
+};
+
+export function formatCleanMethodCode(rawCode: string): string {
+  const cleaned = rawCode
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '—';
+  if (/[\u0600-\u06FF]/.test(cleaned)) {
+    return cleaned;
+  }
+  return cleaned
+    .split(' ')
+    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : ''))
+    .join(' ');
+}
+
 export function resolveOrderShippingSummary(
-  order: Pick<OrderRecord, 'deliverySlot' | 'shippingMethod' | 'shippingMethodLabel'>
+  order: Pick<OrderRecord, 'deliverySlot' | 'shippingCarrier' | 'shippingMethod' | 'shippingMethodLabel'>,
+  customShippingMethods?: ReadonlyArray<ShippingMethodLookupItem>
 ): { code: string; label: string; shortLabel: string } {
-  const customLabel = order.shippingMethodLabel?.trim() || '';
-  const rawCode = order.shippingMethod?.trim().toLowerCase() || '';
+  const customOrderLabel = order.shippingMethodLabel?.trim() || '';
+  const rawCode = (order.shippingCarrier ?? order.shippingMethod)?.trim() || '';
+  const lowerCode = rawCode.toLowerCase();
 
   if (rawCode) {
-    const direct = SHIPPING_METHOD_LABELS[rawCode];
+    const matchedStoreMethod = customShippingMethods?.find(
+      (sm) =>
+        sm.code.trim().toLowerCase() === lowerCode ||
+        (sm.id ? sm.id.trim().toLowerCase() === lowerCode : false)
+    );
+    const storeMethodLabel = (matchedStoreMethod?.label || matchedStoreMethod?.nameFa || '').trim();
+
+    const direct = SHIPPING_METHOD_LABELS[lowerCode];
     if (direct) {
+      const canonicalCode =
+        lowerCode === 'courier' || lowerCode === 'peyk'
+          ? 'tehran_courier'
+          : lowerCode === 'post_pishtaz' || lowerCode === 'post'
+            ? 'pishtaz'
+            : lowerCode === 'in_person'
+              ? 'pickup'
+              : lowerCode;
       return {
-        code: rawCode,
-        label: customLabel || direct.label,
+        code: canonicalCode,
+        label: customOrderLabel || direct.label,
         shortLabel: direct.shortLabel,
       };
     }
-    if (rawCode.includes('tipax') || rawCode.includes('تیپاکس')) {
-      return { code: 'tipax', label: customLabel || 'ارسال سریع تیپاکس', shortLabel: 'تیپاکس' };
-    }
-    if (rawCode.includes('pishtaz') || rawCode.includes('پیشتاز') || rawCode.includes('post')) {
-      return { code: 'pishtaz', label: customLabel || 'پست پیشتاز سراسر کشور', shortLabel: 'پست پیشتاز' };
-    }
-    if (rawCode.includes('courier') || rawCode.includes('peyk') || rawCode.includes('پیک')) {
+
+    if (lowerCode.includes('tipax') || lowerCode.includes('تیپاکس')) {
       return {
-        code: 'tehran_courier',
-        label: customLabel || 'پیک اکسپرس اختصاصی تهران',
-        shortLabel: 'پیک اختصاصی تهران',
+        code: 'tipax',
+        label: customOrderLabel || storeMethodLabel || 'تیپاکس (ارسال سریع بین‌شهری)',
+        shortLabel: 'تیپاکس',
       };
     }
-    if (rawCode.includes('pickup') || rawCode.includes('in_person') || rawCode.includes('حضوری')) {
-      return { code: 'pickup', label: customLabel || 'تحویل حضوری از فروشگاه', shortLabel: 'تحویل حضوری' };
+    if (lowerCode.includes('pishtaz') || lowerCode.includes('پیشتاز') || lowerCode.includes('post')) {
+      return {
+        code: 'pishtaz',
+        label: customOrderLabel || storeMethodLabel || 'پست پیشتاز شرکت ملی پست',
+        shortLabel: 'پست پیشتاز',
+      };
     }
+    if (lowerCode.includes('courier') || lowerCode.includes('peyk') || lowerCode.includes('پیک')) {
+      return {
+        code: 'tehran_courier',
+        label: customOrderLabel || storeMethodLabel || 'پیک موتوری فوری شهر تهران',
+        shortLabel: 'پیک فوری تهران',
+      };
+    }
+    if (lowerCode.includes('pickup') || lowerCode.includes('in_person') || lowerCode.includes('حضوری')) {
+      return {
+        code: 'pickup',
+        label: customOrderLabel || storeMethodLabel || 'تحویل حضوری از فروشگاه',
+        shortLabel: 'تحویل حضوری',
+      };
+    }
+
+    const resolvedCustomLabel = storeMethodLabel || customOrderLabel || formatCleanMethodCode(rawCode);
     return {
-      code: rawCode,
-      label: customLabel || order.shippingMethod?.trim() || DELIVERY_SLOT_LABELS[order.deliverySlot] || '—',
-      shortLabel: customLabel || order.shippingMethod?.trim() || DELIVERY_SLOT_LABELS[order.deliverySlot] || '—',
+      code: lowerCode,
+      label: resolvedCustomLabel,
+      shortLabel: resolvedCustomLabel,
     };
   }
 
-  if (customLabel) {
-    const lowerLabel = customLabel.toLowerCase();
-    let shortLabel = customLabel;
+  if (customOrderLabel) {
+    const lowerLabel = customOrderLabel.toLowerCase();
+    let shortLabel = customOrderLabel;
     if (lowerLabel.includes('تیپاکس') || lowerLabel.includes('tipax')) shortLabel = 'تیپاکس';
     else if (lowerLabel.includes('پیشتاز') || lowerLabel.includes('پست')) shortLabel = 'پست پیشتاز';
-    else if (lowerLabel.includes('پیک')) shortLabel = 'پیک اختصاصی تهران';
-    return { code: order.deliverySlot, label: customLabel, shortLabel };
+    else if (lowerLabel.includes('پیک')) shortLabel = 'پیک فوری تهران';
+    return { code: order.deliverySlot, label: customOrderLabel, shortLabel };
   }
 
   if (order.deliverySlot === 'express') {
     return {
-      code: 'express',
-      label: 'ارسال اکسپرس (پیک)',
-      shortLabel: 'پیک اکسپرس',
+      code: 'tehran_courier',
+      label: 'پیک موتوری فوری شهر تهران',
+      shortLabel: 'پیک فوری تهران',
     };
   }
 
   return {
     code: 'standard',
-    label: 'ارسال عادی (پست پیشتاز / تیپاکس)',
-    shortLabel: 'ارسال عادی',
+    label: 'ارسال استاندارد (پست پیشتاز / تیپاکس)',
+    shortLabel: 'ارسال استاندارد',
+  };
+}
+
+export function resolveOrderPaymentMethodSummary(
+  order: Pick<OrderRecord, 'paymentMethod' | 'paymentMethodLabel' | 'paymentStatus' | 'shaparakRef'>,
+  customPaymentMethods?: ReadonlyArray<PaymentMethodLookupItem>
+): { code: string; label: string; shortLabel: string } {
+  const customLabel = order.paymentMethodLabel?.trim() || '';
+  const rawMethod = order.paymentMethod?.trim() || '';
+  const lowerMethod = rawMethod.toLowerCase();
+
+  if (rawMethod) {
+    const matchedStorePm = customPaymentMethods?.find(
+      (pm) => pm.id.trim().toLowerCase() === lowerMethod
+    );
+    const storePmLabel = matchedStorePm?.label?.trim() || '';
+
+    const direct = PAYMENT_METHOD_LABELS[lowerMethod];
+    if (direct) {
+      const canonicalCode =
+        lowerMethod === 'online' ||
+        lowerMethod === 'shaparak' ||
+        lowerMethod === 'zarinpal' ||
+        lowerMethod === 'gateway'
+          ? 'online_demo'
+          : lowerMethod === 'snappay' || lowerMethod === 'installment'
+            ? 'snappay_demo'
+            : lowerMethod === 'cod' || lowerMethod === 'cash_on_delivery'
+              ? 'cod_demo'
+              : lowerMethod;
+      return {
+        code: canonicalCode,
+        label: customLabel || direct,
+        shortLabel: PAYMENT_METHOD_SHORT_LABELS[lowerMethod] || direct,
+      };
+    }
+
+    if (lowerMethod.includes('snapp') || lowerMethod.includes('اسنپ') || lowerMethod.includes('installment')) {
+      return {
+        code: 'snappay_demo',
+        label: customLabel || storePmLabel || 'اسنپ‌پی (۴ قسط ماهانه)',
+        shortLabel: 'اسنپ‌پی',
+      };
+    }
+    if (lowerMethod.includes('cod') || lowerMethod.includes('محل') || lowerMethod.includes('cash')) {
+      return {
+        code: 'cod_demo',
+        label: customLabel || storePmLabel || 'پرداخت در محل هنگام تحویل',
+        shortLabel: 'پرداخت در محل',
+      };
+    }
+    if (lowerMethod.includes('online') || lowerMethod.includes('shaparak') || lowerMethod.includes('gateway')) {
+      return {
+        code: 'online_demo',
+        label: customLabel || storePmLabel || 'پرداخت آنلاین اینترنتی',
+        shortLabel: 'پرداخت آنلاین',
+      };
+    }
+
+    const fallbackLabel = storePmLabel || customLabel || formatCleanMethodCode(rawMethod);
+    return {
+      code: lowerMethod,
+      label: fallbackLabel,
+      shortLabel: fallbackLabel,
+    };
+  }
+
+  if (customLabel) {
+    return {
+      code: 'custom',
+      label: customLabel,
+      shortLabel: customLabel,
+    };
+  }
+
+  if (order.shaparakRef?.trim()) {
+    return {
+      code: 'online_demo',
+      label: 'پرداخت آنلاین اینترنتی',
+      shortLabel: 'پرداخت آنلاین',
+    };
+  }
+  if (order.paymentStatus === 'not_required') {
+    return {
+      code: 'not_required',
+      label: 'بدون نیاز به پرداخت',
+      shortLabel: 'بدون نیاز به پرداخت',
+    };
+  }
+  return {
+    code: '',
+    label: 'ثبت‌نشده',
+    shortLabel: 'ثبت‌نشده',
   };
 }
 
 export function resolveOrderPaymentMethodLabel(
-  order: Pick<OrderRecord, 'paymentMethod' | 'paymentMethodLabel' | 'paymentStatus' | 'shaparakRef'>
+  order: Pick<OrderRecord, 'paymentMethod' | 'paymentMethodLabel' | 'paymentStatus' | 'shaparakRef'>,
+  customPaymentMethods?: ReadonlyArray<PaymentMethodLookupItem>
 ): string {
-  const customLabel = order.paymentMethodLabel?.trim() || '';
-  if (customLabel) return customLabel;
-
-  const rawMethod = order.paymentMethod?.trim().toLowerCase() || '';
-  if (rawMethod) {
-    const direct = PAYMENT_METHOD_LABELS[rawMethod];
-    if (direct) return direct;
-    if (rawMethod.includes('snapp') || rawMethod.includes('اسنپ') || rawMethod.includes('installment')) {
-      return 'پرداخت اقساطی اسنپ‌پی';
-    }
-    if (rawMethod.includes('cod') || rawMethod.includes('محل') || rawMethod.includes('cash')) {
-      return 'پرداخت در محل (هنگام تحویل)';
-    }
-    if (rawMethod.includes('online') || rawMethod.includes('shaparak') || rawMethod.includes('gateway')) {
-      return 'پرداخت آنلاین بانکی (شاپرک)';
-    }
-    return order.paymentMethod?.trim() || 'ثبت‌نشده';
-  }
-
-  if (order.shaparakRef?.trim()) {
-    return 'پرداخت آنلاین بانکی (شاپرک)';
-  }
-  if (order.paymentStatus === 'not_required') {
-    return 'بدون نیاز به پرداخت';
-  }
-  return 'ثبت‌نشده';
+  return resolveOrderPaymentMethodSummary(order, customPaymentMethods).label;
 }
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
@@ -1174,10 +1371,14 @@ export function downloadCsvFile(filename: string, csvContent: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function buildSingleOrderCsv(order: OrderRecord): string {
+export function buildSingleOrderCsv(
+  order: OrderRecord,
+  customShippingMethods?: ReadonlyArray<ShippingMethodLookupItem>,
+  customPaymentMethods?: ReadonlyArray<PaymentMethodLookupItem>
+): string {
   const payment = resolveOrderPaymentSummary(order);
-  const paymentMethodLabel = resolveOrderPaymentMethodLabel(order);
-  const shippingSummary = resolveOrderShippingSummary(order);
+  const paymentMethodLabel = resolveOrderPaymentMethodLabel(order, customPaymentMethods);
+  const shippingSummary = resolveOrderShippingSummary(order, customShippingMethods);
   const orderStatusLabel = ORDER_STATUS_LABELS[order.status] || String(order.status || 'نامشخص');
   const safeItems = Array.isArray(order.items) ? order.items : [];
 
@@ -1195,6 +1396,8 @@ export function buildSingleOrderCsv(order: OrderRecord): string {
       'کد پستی',
       'نشانی',
       'روش ارسال',
+      'بازه ارسال',
+      'مالیات (تومان)',
       'نام کالا',
       'SKU',
       'رنگ',
@@ -1238,6 +1441,8 @@ export function buildSingleOrderCsv(order: OrderRecord): string {
       order.postalCode,
       order.shippingAddress,
       shippingSummary.label,
+      DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot,
+      order.taxAmount ?? 0,
       item.nameFa,
       item.sku || '—',
       item.colorName || '—',

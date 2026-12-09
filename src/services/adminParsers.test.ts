@@ -4,6 +4,7 @@ import { ApiError } from './apiClient';
 import { adminApi } from './adminApi';
 import {
   resolveOrderPaymentMethodLabel,
+  resolveOrderPaymentMethodSummary,
   resolveOrderShippingSummary,
 } from '../utils/formatters';
 import {
@@ -954,20 +955,25 @@ test('normalizeSupportTicket, parseTicketMutationResponse, and settings email to
   assert.equal(settingsCustom.settings.notifications.email.sendOnTicketReply, false);
 });
 
-test('normalizeOrder parses shippingMethod and paymentMethod accurately for courier, tipax, pishtaz, and gateways', () => {
+test('normalizeOrder parses shippingCarrier, shippingMethod, taxAmount, and paymentMethod accurately for courier, tipax, pishtaz, and custom store_settings methods', () => {
   const tipaxOrder = normalizeOrder({
     order_code: 'AMIR-TIPAX',
     delivery_slot: 'standard',
-    shipping_method: 'tipax',
+    shipping_carrier: 'tipax',
+    shipping_method: 'standard',
     payment_method: 'snappay_demo',
     payment_status: 'paid',
+    tax_amount: 180_000,
   });
   assert.equal(tipaxOrder.deliverySlot, 'standard');
-  assert.equal(tipaxOrder.shippingMethod, 'tipax');
+  assert.equal(tipaxOrder.shippingCarrier, 'tipax');
+  assert.equal(tipaxOrder.shippingMethod, 'standard');
   assert.equal(tipaxOrder.paymentMethod, 'snappay_demo');
+  assert.equal(tipaxOrder.taxAmount, 180_000);
   assert.equal(resolveOrderShippingSummary(tipaxOrder).shortLabel, 'تیپاکس');
-  assert.equal(resolveOrderShippingSummary(tipaxOrder).label, 'ارسال سریع تیپاکس');
-  assert.equal(resolveOrderPaymentMethodLabel(tipaxOrder), 'پرداخت اقساطی اسنپ‌پی');
+  assert.equal(resolveOrderShippingSummary(tipaxOrder).label, 'تیپاکس (ارسال سریع بین‌شهری)');
+  assert.equal(resolveOrderPaymentMethodLabel(tipaxOrder), 'اسنپ‌پی (۴ قسط ماهانه)');
+  assert.equal(resolveOrderPaymentMethodSummary(tipaxOrder).shortLabel, 'اسنپ‌پی');
 
   const pishtazOrder = normalizeOrder({
     order_code: 'AMIR-POST',
@@ -976,18 +982,37 @@ test('normalizeOrder parses shippingMethod and paymentMethod accurately for cour
     payment_method: 'cod_demo',
     payment_status: 'unpaid',
   });
+  assert.equal(pishtazOrder.shippingCarrier, 'pishtaz');
   assert.equal(resolveOrderShippingSummary(pishtazOrder).shortLabel, 'پست پیشتاز');
-  assert.equal(resolveOrderPaymentMethodLabel(pishtazOrder), 'پرداخت در محل (هنگام تحویل)');
+  assert.equal(resolveOrderShippingSummary(pishtazOrder).label, 'پست پیشتاز شرکت ملی پست');
+  assert.equal(resolveOrderPaymentMethodLabel(pishtazOrder), 'پرداخت در محل هنگام تحویل');
+  assert.equal(resolveOrderPaymentMethodSummary(pishtazOrder).shortLabel, 'پرداخت در محل');
 
   const courierOrder = normalizeOrder({
     order_code: 'AMIR-COURIER',
     delivery_slot: 'express',
-    shipping_method: 'tehran_courier',
-    payment_method: 'online_demo',
+    shippingCarrier: 'tehran_courier',
+    paymentMethod: 'online_demo',
     shaparak_ref: 'SH-9012',
   });
-  assert.equal(resolveOrderShippingSummary(courierOrder).shortLabel, 'پیک اختصاصی تهران');
-  assert.equal(resolveOrderPaymentMethodLabel(courierOrder), 'پرداخت آنلاین بانکی (شاپرک)');
+  assert.equal(courierOrder.shippingCarrier, 'tehran_courier');
+  assert.equal(resolveOrderShippingSummary(courierOrder).shortLabel, 'پیک فوری تهران');
+  assert.equal(resolveOrderShippingSummary(courierOrder).label, 'پیک موتوری فوری شهر تهران');
+  assert.equal(resolveOrderPaymentMethodLabel(courierOrder), 'پرداخت آنلاین اینترنتی');
+  assert.equal(resolveOrderPaymentMethodSummary(courierOrder).shortLabel, 'پرداخت آنلاین');
+
+  const customCarrierOrder = normalizeOrder({
+    order_code: 'AMIR-CUSTOM',
+    delivery_slot: 'standard',
+    shipping_carrier: 'mahex_freight',
+  });
+  assert.equal(
+    resolveOrderShippingSummary(customCarrierOrder, [
+      { code: 'mahex_freight', label: 'باربری ماهکس بین‌شهری' },
+    ]).label,
+    'باربری ماهکس بین‌شهری'
+  );
+  assert.equal(resolveOrderShippingSummary(customCarrierOrder).label, 'Mahex Freight');
 });
 
 

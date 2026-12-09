@@ -12,14 +12,15 @@ test('generateManualOrderCode produces ASCII uppercase AMIR-M- code', () => {
   assert.match(code, /^AMIR-M-261201-\d{4}$/);
 });
 
-test('computeManualOrderTotals calculates subtotal, product discount, and final payable amount', () => {
+test('computeManualOrderTotals calculates subtotal, product discount, tax, and final payable amount', () => {
   const totals = computeManualOrderTotals(
     [
       { unitPrice: 45_000_000, originalUnitPrice: 48_000_000, qty: 2 },
       { unitPrice: 1_500_000, originalUnitPrice: 1_500_000, qty: 1 },
     ],
     250_000,
-    1_000_000
+    1_000_000,
+    500_000
   );
 
   assert.equal(totals.subtotal, 97_500_000);
@@ -27,10 +28,11 @@ test('computeManualOrderTotals calculates subtotal, product discount, and final 
   assert.equal(totals.productDiscount, 6_000_000);
   assert.equal(totals.shippingCost, 250_000);
   assert.equal(totals.couponDiscount, 1_000_000);
-  assert.equal(totals.totalAmount, 90_750_000);
+  assert.equal(totals.taxAmount, 500_000);
+  assert.equal(totals.totalAmount, 91_250_000);
 });
 
-test('validateManualOrderInput enforces customer fields, Persian digit normalization, and items', () => {
+test('validateManualOrderInput enforces customer fields, Persian digit normalization, taxAmount, and items', () => {
   assert.equal(normalizeIranianPhone('۰۹۱۲-۳۴۵ ۶۷۸۹'), '09123456789');
 
   const validErrors = validateManualOrderInput({
@@ -40,7 +42,8 @@ test('validateManualOrderInput enforces customer fields, Persian digit normaliza
     shippingAddress: 'خیابان شریعتی، نرسیده به میرداماد، پلاک ۱۲',
     shippingCost: 0,
     couponDiscount: 0,
-    totalAmount: 45_000_000,
+    taxAmount: 150_000,
+    totalAmount: 45_150_000,
     items: [
       {
         productId: 'iphone-16',
@@ -63,6 +66,7 @@ test('validateManualOrderInput enforces customer fields, Persian digit normaliza
     shippingAddress: 'کم',
     shippingCost: -100,
     couponDiscount: 0,
+    taxAmount: -50,
     totalAmount: 0,
     items: [],
   });
@@ -72,4 +76,5 @@ test('validateManualOrderInput enforces customer fields, Persian digit normaliza
   assert.ok(invalidErrors.shippingAddress);
   assert.ok(invalidErrors.items);
   assert.ok(invalidErrors.shippingCost);
+  assert.ok(invalidErrors.taxAmount);
 });

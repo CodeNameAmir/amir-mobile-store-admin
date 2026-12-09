@@ -7,6 +7,7 @@ export interface ManualOrderTotals {
   productDiscount: number;
   shippingCost: number;
   couponDiscount: number;
+  taxAmount: number;
   totalAmount: number;
 }
 
@@ -27,7 +28,8 @@ export function normalizeIranianPhone(raw: string): string {
 export function computeManualOrderTotals(
   items: Pick<ManualOrderItemInput, 'unitPrice' | 'originalUnitPrice' | 'qty'>[],
   shippingCost = 0,
-  couponDiscount = 0
+  couponDiscount = 0,
+  taxAmount = 0
 ): ManualOrderTotals {
   let subtotal = 0;
   let itemsSellingTotal = 0;
@@ -49,7 +51,11 @@ export function computeManualOrderTotals(
   const safeCouponDiscount = Number.isFinite(couponDiscount)
     ? Math.max(0, Math.round(couponDiscount))
     : 0;
-  const totalAmount = Math.max(0, itemsSellingTotal - safeCouponDiscount + safeShipping);
+  const safeTaxAmount = Number.isFinite(taxAmount) ? Math.max(0, Math.round(taxAmount)) : 0;
+  const totalAmount = Math.max(
+    0,
+    itemsSellingTotal - safeCouponDiscount + safeShipping + safeTaxAmount
+  );
 
   return {
     subtotal,
@@ -57,6 +63,7 @@ export function computeManualOrderTotals(
     productDiscount,
     shippingCost: safeShipping,
     couponDiscount: safeCouponDiscount,
+    taxAmount: safeTaxAmount,
     totalAmount,
   };
 }
@@ -70,6 +77,7 @@ export function validateManualOrderInput(
     | 'shippingAddress'
     | 'shippingCost'
     | 'couponDiscount'
+    | 'taxAmount'
     | 'totalAmount'
     | 'items'
   >
@@ -122,6 +130,13 @@ export function validateManualOrderInput(
     (!Number.isFinite(input.couponDiscount) || input.couponDiscount < 0)
   ) {
     errors.couponDiscount = 'مبلغ تخفیف نمی‌تواند منفی باشد.';
+  }
+
+  if (
+    input.taxAmount !== undefined &&
+    (!Number.isFinite(input.taxAmount) || input.taxAmount < 0)
+  ) {
+    errors.taxAmount = 'مبلغ مالیات نمی‌تواند منفی باشد.';
   }
 
   if (!Number.isFinite(input.totalAmount) || input.totalAmount < 0) {

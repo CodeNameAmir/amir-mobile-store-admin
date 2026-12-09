@@ -597,6 +597,7 @@ export interface OrderRecord {
   shippingAddress: string;
   postalCode: string;
   deliverySlot: DeliverySlot;
+  shippingCarrier?: string | null;
   shippingMethod?: string | null;
   shippingMethodLabel?: string | null;
   couponCode: string | null;
@@ -653,6 +654,7 @@ export interface ManualOrderInput {
   shippingAddress: string;
   postalCode?: string;
   deliverySlot: DeliverySlot;
+  shippingCarrier?: string;
   shippingMethod?: string;
   paymentMethod?: string;
   couponCode?: string | null;

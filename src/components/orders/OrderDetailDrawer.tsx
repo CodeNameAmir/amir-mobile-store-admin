@@ -12,10 +12,16 @@ import {
   Printer,
   XCircle,
 } from 'lucide-react';
-import type { OrderRecord, OrderStatus } from '../../types/admin';
+import type {
+  OrderRecord,
+  OrderStatus,
+  StorePaymentMethodConfig,
+  StoreShippingMethodConfig,
+} from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import {
   buildSingleOrderCsv,
+  DELIVERY_SLOT_LABELS,
   downloadCsvFile,
   formatPersianDateTime,
   formatToman,
@@ -49,6 +55,8 @@ import { ProductThumb } from '../ui/ProductThumb';
 
 interface OrderDetailDrawerProps {
   order: OrderRecord | null;
+  shippingMethods?: StoreShippingMethodConfig[];
+  paymentMethods?: StorePaymentMethodConfig[];
   canUpdate?: boolean;
   canCancel?: boolean;
   canViewFullPii?: boolean;
@@ -74,6 +82,8 @@ type PrintMode = 'invoice' | 'packing_slip';
 
 export function OrderDetailDrawer({
   order,
+  shippingMethods,
+  paymentMethods,
   canUpdate = true,
   canCancel = true,
   canViewFullPii = false,
@@ -104,8 +114,8 @@ export function OrderDetailDrawer({
   const isTerminalReadonly =
     order?.status === 'cancelled' || order?.status === 'expired';
   const showFull = canViewFullPii && revealPii;
-  const shippingSummary = order ? resolveOrderShippingSummary(order) : null;
-  const paymentMethodLabel = order ? resolveOrderPaymentMethodLabel(order) : '';
+  const shippingSummary = order ? resolveOrderShippingSummary(order, shippingMethods) : null;
+  const paymentMethodLabel = order ? resolveOrderPaymentMethodLabel(order, paymentMethods) : '';
 
   useEffect(() => {
     if (!order) return;
@@ -191,7 +201,7 @@ export function OrderDetailDrawer({
 
   const handleExportSingleCsv = () => {
     if (!order) return;
-    const csv = buildSingleOrderCsv(order);
+    const csv = buildSingleOrderCsv(order, shippingMethods, paymentMethods);
     downloadCsvFile(`ams-order-${order.orderCode}.csv`, csv);
   };
 
@@ -230,6 +240,9 @@ export function OrderDetailDrawer({
                     ? 'برگه ارسال و بسته‌بندی مرسوله'
                     : 'فاکتور فروش رسمی سفارش'}
                 </p>
+                <p className="mt-1 text-[11px] text-[#52565e]">
+                  روش ارسال: {shippingSummary?.label || '—'} · نحوه پرداخت: {paymentMethodLabel}
+                </p>
               </div>
               <p className="font-mono text-xs font-semibold text-[#111315]" dir="ltr">
                 #{order.orderCode}
@@ -247,13 +260,19 @@ export function OrderDetailDrawer({
                   <OrderPaymentBadge order={order} />
                 </div>
                 <div className="space-y-1">
-                  <p className="text-[11px] text-[#52565e]">روش پرداخت</p>
+                  <p className="text-[11px] text-[#52565e]">نحوه پرداخت</p>
                   <p className="text-xs font-semibold text-[#111315]">{paymentMethodLabel}</p>
                 </div>
                 <div className="space-y-1">
-                  <p className="text-[11px] text-[#52565e]">نوع ارسال</p>
+                  <p className="text-[11px] text-[#52565e]">نحوه ارسال</p>
                   <p className="text-xs font-semibold text-[#111315]">
                     {shippingSummary?.label || '—'}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[11px] text-[#52565e]">بازه / نوع ارسال</p>
+                  <p className="text-xs font-medium text-[#111315]">
+                    {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot}
                   </p>
                 </div>
               </div>
@@ -373,9 +392,15 @@ export function OrderDetailDrawer({
                   </span>
                 </p>
                 <p className="text-[#52565e]">
-                  نوع ارسال:{' '}
+                  روش ارسال:{' '}
                   <span className="font-medium text-[#111315]">
                     {shippingSummary?.label || '—'}
+                  </span>
+                </p>
+                <p className="text-[#52565e]">
+                  بازه / نوع ارسال:{' '}
+                  <span className="font-medium text-[#111315]">
+                    {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot}
                   </span>
                 </p>
                 <p className="text-[#52565e] tabular-nums-fa">
@@ -397,7 +422,7 @@ export function OrderDetailDrawer({
               <div className="p-4 rounded-xl border border-black/[0.08] space-y-2">
                 <h3 className="font-semibold text-[#111315]">اطلاعات پرداخت و تحویل</h3>
                 <p className="text-[#52565e]">
-                  روش پرداخت:{' '}
+                  نحوه پرداخت:{' '}
                   <span className="font-medium text-[#111315]">{paymentMethodLabel}</span>
                 </p>
                 <div className="flex items-center gap-2 text-[#52565e]">
@@ -479,14 +504,14 @@ export function OrderDetailDrawer({
                         </span>
                       </p>
                     )}
-                    {typeof order.taxAmount === 'number' && order.taxAmount > 0 && (
-                      <p className="text-[#52565e]">
-                        مالیات:{' '}
-                        <span className="font-medium text-[#111315]">
-                          {formatToman(order.taxAmount)}
-                        </span>
-                      </p>
-                    )}
+                    <p className="text-[#52565e]">
+                      مالیات:{' '}
+                      <span className="font-medium text-[#111315]">
+                        {typeof order.taxAmount === 'number' && order.taxAmount > 0
+                          ? formatToman(order.taxAmount)
+                          : '۰ تومان'}
+                      </span>
+                    </p>
                     <p className="text-[#52565e]">
                       هزینه ارسال:{' '}
                       <span className="font-medium text-[#111315]">

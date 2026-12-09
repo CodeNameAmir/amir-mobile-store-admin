@@ -836,26 +836,44 @@ export function normalizeOrder(raw: unknown): OrderRecord {
       ? 'standard'
       : 'express';
 
+  const explicitShippingCarrier = toOptionalString(
+    row.shippingCarrier ??
+      row.shipping_carrier ??
+      shippingObj?.shippingCarrier ??
+      shippingObj?.shipping_carrier ??
+      shippingObj?.carrier
+  );
+
+  const explicitShippingMethod = toOptionalString(
+    row.shippingMethod ??
+      row.shipping_method ??
+      row.shippingMethodCode ??
+      row.shipping_method_code ??
+      row.shippingType ??
+      row.shipping_type ??
+      row.carrier ??
+      row.carrierCode ??
+      row.carrier_code ??
+      shippingObj?.code ??
+      shippingObj?.method ??
+      shippingObj?.methodCode
+  );
+
+  const slotCarrierFallback =
+    normalizedSlotRaw !== 'express' && normalizedSlotRaw !== 'standard' ? slotRaw : undefined;
+
+  const shippingCarrier =
+    explicitShippingCarrier ?? explicitShippingMethod ?? slotCarrierFallback ?? null;
   const shippingMethod =
-    toOptionalString(
-      row.shippingMethod ??
-        row.shipping_method ??
-        row.shippingMethodCode ??
-        row.shipping_method_code ??
-        row.shippingType ??
-        row.shipping_type ??
-        row.carrier ??
-        row.carrierCode ??
-        row.carrier_code ??
-        shippingObj?.code ??
-        shippingObj?.method ??
-        shippingObj?.methodCode ??
-        (normalizedSlotRaw !== 'express' && normalizedSlotRaw !== 'standard' ? slotRaw : undefined)
-    ) ?? null;
+    explicitShippingMethod ?? explicitShippingCarrier ?? slotCarrierFallback ?? null;
 
   const shippingMethodLabel =
     toOptionalString(
-      row.shippingMethodLabel ??
+      row.shippingCarrierLabel ??
+        row.shipping_carrier_label ??
+        row.shippingCarrierName ??
+        row.shipping_carrier_name ??
+        row.shippingMethodLabel ??
         row.shipping_method_label ??
         row.shippingMethodName ??
         row.shipping_method_name ??
@@ -918,6 +936,7 @@ export function normalizeOrder(raw: unknown): OrderRecord {
     shippingAddress: toStringSafe(row.shippingAddress ?? row.shipping_address, ''),
     postalCode: toStringSafe(row.postalCode ?? row.postal_code, ''),
     deliverySlot,
+    ...(shippingCarrier ? { shippingCarrier } : {}),
     ...(shippingMethod ? { shippingMethod } : {}),
     ...(shippingMethodLabel ? { shippingMethodLabel } : {}),
     couponCode:

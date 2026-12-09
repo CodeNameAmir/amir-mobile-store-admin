@@ -19,11 +19,12 @@ import { ApiError, isEndpointUnsupportedError } from '../../services/apiClient';
 import { useToast } from '../../context/ToastContext';
 import { useRouter } from '../../router';
 import {
-  DELIVERY_SLOT_LABELS,
   formatPersianDate,
   formatPersianDateTime,
   formatToman,
   formatTomanWords,
+  resolveOrderPaymentMethodLabel,
+  resolveOrderShippingSummary,
   toPersianDigits,
 } from '../../utils/formatters';
 import { classifyCustomerSegment } from '../../utils/crmAndSla';
@@ -608,7 +609,10 @@ export function CustomerDetailDrawer({
                             <div className="flex flex-wrap items-center gap-2">
                               <OrderPaymentBadge order={order} />
                               <span className="text-[#52565e]">
-                                ارسال: {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot || '—'}
+                                پرداخت: {resolveOrderPaymentMethodLabel(order)}
+                              </span>
+                              <span className="text-[#52565e]">
+                                ارسال: {resolveOrderShippingSummary(order).shortLabel}
                               </span>
                               {order.trackingCode && (
                                 <span className="font-mono text-[#0f49bd]" dir="ltr">

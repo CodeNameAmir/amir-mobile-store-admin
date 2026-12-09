@@ -9,12 +9,22 @@ import type {
   OrderRecord,
   OrderStatus,
   Product,
+  StorePaymentMethodConfig,
+  StoreShippingMethodConfig,
 } from '../../types/admin';
 import { adminApi } from '../../services/adminApi';
 import { ApiError } from '../../services/apiClient';
 import { useNotifications } from '../../context/NotificationContext';
 import { useToast } from '../../context/ToastContext';
-import { formatToman, formatTomanWords, toEnglishDigits, toPersianDigits } from '../../utils/formatters';
+import {
+  DELIVERY_SLOT_LABELS,
+  formatToman,
+  formatTomanWords,
+  STANDARD_PAYMENT_METHODS,
+  STANDARD_SHIPPING_CARRIERS,
+  toEnglishDigits,
+  toPersianDigits,
+} from '../../utils/formatters';
 import { evaluateCouponForOrderItems } from '../../utils/couponDiscount';
 import {
   computeManualOrderTotals,
@@ -28,6 +38,8 @@ import { PriceInput } from '../ui/PriceInput';
 
 interface ManualOrderModalProps {
   open: boolean;
+  shippingMethods?: StoreShippingMethodConfig[];
+  paymentMethods?: StorePaymentMethodConfig[];
   onClose: () => void;
   onCreated: (order: OrderRecord | null) => Promise<void> | void;
 }
@@ -80,7 +92,13 @@ function makeEmptyCustomLine(): DraftOrderLine {
   };
 }
 
-export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalProps) {
+export function ManualOrderModal({
+  open,
+  shippingMethods = [],
+  paymentMethods = [],
+  onClose,
+  onCreated,
+}: ManualOrderModalProps) {
   const { pushToast } = useToast();
   const { dispatchEventNotification } = useNotifications();
 
@@ -100,11 +118,12 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   const [shippingAddress, setShippingAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [deliverySlot, setDeliverySlot] = useState<DeliverySlot>('express');
-  const [shippingMethod, setShippingMethod] = useState<string>('tehran_courier');
+  const [shippingCarrier, setShippingCarrier] = useState<string>('tehran_courier');
   const [paymentMethod, setPaymentMethod] = useState<string>('online_demo');
   const [status, setStatus] = useState<OrderStatus>('paid');
   const [paymentStatus, setPaymentStatus] = useState<OrderPaymentStatus>('paid');
   const [shippingCost, setShippingCost] = useState<number>(0);
+  const [taxAmount, setTaxAmount] = useState<number>(0);
   const [couponCode, setCouponCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState<number>(0);
   const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null);
@@ -121,6 +140,46 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const shippingOptions = useMemo(() => {
+    const standardCodes = new Set<string>(STANDARD_SHIPPING_CARRIERS.map((c) => c.code));
+    const customExtras = shippingMethods
+      .filter(
+        (sm) =>
+          sm.isActive !== false &&
+          sm.code &&
+          !standardCodes.has(sm.code.trim().toLowerCase())
+      )
+      .map((sm) => ({
+        code: sm.code,
+        label: sm.label,
+        deliverySlot: sm.deliverySlot,
+      }));
+    return [
+      ...STANDARD_SHIPPING_CARRIERS.map((c) => ({
+        code: c.code,
+        label: c.label,
+        deliverySlot: c.deliverySlot,
+      })),
+      ...customExtras,
+    ];
+  }, [shippingMethods]);
+
+  const paymentOptions = useMemo(() => {
+    const standardCodes = new Set<string>(STANDARD_PAYMENT_METHODS.map((p) => p.code));
+    const customExtras = paymentMethods
+      .filter(
+        (pm) =>
+          pm.isActive !== false &&
+          pm.id &&
+          !standardCodes.has(pm.id.trim().toLowerCase())
+      )
+      .map((pm) => ({ code: pm.id, label: pm.label }));
+    return [
+      ...STANDARD_PAYMENT_METHODS.map((p) => ({ code: p.code, label: p.label })),
+      ...customExtras,
+    ];
+  }, [paymentMethods]);
+
   useEffect(() => {
     if (!open) return;
 
@@ -132,11 +191,12 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
     setShippingAddress('');
     setPostalCode('');
     setDeliverySlot('express');
-    setShippingMethod('tehran_courier');
+    setShippingCarrier('tehran_courier');
     setPaymentMethod('online_demo');
     setStatus('paid');
     setPaymentStatus('paid');
     setShippingCost(0);
+    setTaxAmount(0);
     setCouponCode('');
     setCouponDiscount(0);
     setAppliedCouponCode(null);
@@ -235,8 +295,8 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
   }, [products, productSearch]);
 
   const totals = useMemo(
-    () => computeManualOrderTotals(items, shippingCost, couponDiscount),
-    [items, shippingCost, couponDiscount]
+    () => computeManualOrderTotals(items, shippingCost, couponDiscount, taxAmount),
+    [items, shippingCost, couponDiscount, taxAmount]
   );
 
   const handleSelectCustomer = async (selectedId: string) => {
@@ -318,13 +378,15 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
       shippingAddress: shippingAddress.trim(),
       postalCode: toEnglishDigits(postalCode).trim() || '0000000000',
       deliverySlot,
-      shippingMethod,
+      shippingCarrier,
+      shippingMethod: shippingCarrier,
       paymentMethod,
       couponCode: toEnglishDigits(couponCode).trim().toUpperCase() || null,
       subtotal: totals.subtotal,
       productDiscount: totals.productDiscount,
       couponDiscount: totals.couponDiscount,
       shippingCost: totals.shippingCost,
+      taxAmount: totals.taxAmount,
       totalAmount: totals.totalAmount,
       status,
       paymentStatus,
@@ -757,29 +819,40 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
           </div>
 
           <div>
-            <label htmlFor="mo-shipping-method" className="block text-xs font-medium text-[#111315] mb-1">
-              نوع و روش ارسال
+            <label htmlFor="mo-shipping-carrier" className="block text-xs font-medium text-[#111315] mb-1">
+              نحوه ارسال
             </label>
             <select
-              id="mo-shipping-method"
-              value={shippingMethod}
+              id="mo-shipping-carrier"
+              value={shippingCarrier}
               onChange={(e) => {
                 const next = e.target.value;
-                setShippingMethod(next);
-                setDeliverySlot(next === 'tipax' || next === 'pishtaz' ? 'standard' : 'express');
+                setShippingCarrier(next);
+                const matched = shippingOptions.find((opt) => opt.code === next);
+                setDeliverySlot(
+                  matched
+                    ? matched.deliverySlot
+                    : next === 'tipax' || next === 'pishtaz'
+                      ? 'standard'
+                      : 'express'
+                );
               }}
               className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             >
-              <option value="tehran_courier">پیک اکسپرس اختصاصی تهران</option>
-              <option value="tipax">ارسال سریع تیپاکس</option>
-              <option value="pishtaz">پست پیشتاز سراسر کشور</option>
-              <option value="in_person">تحویل حضوری از فروشگاه</option>
+              {shippingOptions.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
+            <p className="mt-1 text-[11px] text-[#52565e]">
+              بازه ارسال: {DELIVERY_SLOT_LABELS[deliverySlot]}
+            </p>
           </div>
 
           <div>
             <label htmlFor="mo-payment-method" className="block text-xs font-medium text-[#111315] mb-1">
-              روش پرداخت
+              نحوه پرداخت
             </label>
             <select
               id="mo-payment-method"
@@ -787,10 +860,11 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
               onChange={(e) => setPaymentMethod(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
             >
-              <option value="online_demo">پرداخت آنلاین بانکی (شاپرک)</option>
-              <option value="snappay_demo">پرداخت اقساطی اسنپ‌پی</option>
-              <option value="cod_demo">پرداخت در محل (ویژه تهران)</option>
-              <option value="card_to_card">کارت به کارت / واریز بانکی</option>
+              {paymentOptions.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -803,6 +877,20 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
               value={shippingCost}
               onChange={(val) => setShippingCost(val ?? 0)}
             />
+          </div>
+
+          <div>
+            <label htmlFor="mo-tax" className="block text-xs font-medium text-[#111315] mb-1">
+              مالیات (تومان — اختیاری)
+            </label>
+            <PriceInput
+              id="mo-tax"
+              value={taxAmount}
+              onChange={(val) => setTaxAmount(val ?? 0)}
+            />
+            {formErrors.taxAmount && (
+              <p className="mt-1 text-[11px] text-[#b42318]">{formErrors.taxAmount}</p>
+            )}
           </div>
 
           <div>
@@ -897,6 +985,9 @@ export function ManualOrderModal({ open, onClose, onCreated }: ManualOrderModalP
             <span>جمع کالاها: {formatToman(totals.itemsSellingTotal)}</span>
             {totals.couponDiscount > 0 && (
               <span className="text-[#b42318]">تخفیف: {formatToman(totals.couponDiscount)}</span>
+            )}
+            {totals.taxAmount > 0 && (
+              <span>مالیات: {formatToman(totals.taxAmount)}</span>
             )}
             <span>ارسال: {totals.shippingCost > 0 ? formatToman(totals.shippingCost) : 'رایگان'}</span>
           </div>

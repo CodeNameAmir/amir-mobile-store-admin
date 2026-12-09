@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Download, Eye, EyeOff, Plus, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, Eye, EyeOff, Plus, RotateCcw, Search } from 'lucide-react';
 import type { DeliverySlot, OrderRecord, OrderStatus } from '../types/admin';
 import { adminApi } from '../services/adminApi';
 import { fetchWithDedupe, getCachedValue } from '../services/adminCache';
@@ -7,17 +7,23 @@ import { ApiError } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { useToast } from '../context/ToastContext';
+import { useStoreCheckoutMethods } from '../hooks/useStoreCheckoutMethods';
 import { useRouter } from '../router';
 import {
   buildCsv,
+  DELIVERY_SLOT_LABELS,
   downloadCsvFile,
   formatToman,
   ORDER_STATUS_LABELS,
   resolveOrderPaymentMethodLabel,
+  resolveOrderPaymentMethodSummary,
   resolveOrderPaymentSummary,
   resolveOrderShippingSummary,
+  STANDARD_PAYMENT_METHODS,
+  STANDARD_SHIPPING_CARRIERS,
   toPersianDigits,
 } from '../utils/formatters';
+import { matchesOrderCarrierAndPaymentFilter } from '../utils/orderFilters';
 import { maskPhone } from '../utils/masking';
 import { buildOrderEventMessage } from '../utils/notifications';
 import { Card } from '../components/ui/Card';
@@ -34,10 +40,15 @@ export function OrdersPage() {
   const { dispatchEventNotification } = useNotifications();
   const { pushToast } = useToast();
 
+  const { shippingMethods: storeShippingMethods, paymentMethods: storePaymentMethods } =
+    useStoreCheckoutMethods();
+
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
   const [slotFilter, setSlotFilter] = useState<DeliverySlot | 'all'>('all');
+  const [shippingCarrierFilter, setShippingCarrierFilter] = useState<string>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [revealPii, setRevealPii] = useState(false);
 
@@ -53,6 +64,28 @@ export function OrdersPage() {
   const canUpdateOrders = can('orders.update');
   const canCancelOrders = can('orders.cancel');
   const showFullPii = canViewFullPii && revealPii;
+
+  const shippingCarrierOptions = useMemo(() => {
+    const standardCodes = new Set<string>(STANDARD_SHIPPING_CARRIERS.map((c) => c.code));
+    const customExtras = storeShippingMethods
+      .filter((sm) => sm.code && !standardCodes.has(sm.code.trim().toLowerCase()))
+      .map((sm) => ({ code: sm.code, label: sm.label }));
+    return [
+      ...STANDARD_SHIPPING_CARRIERS.map((c) => ({ code: c.code, label: c.label })),
+      ...customExtras,
+    ];
+  }, [storeShippingMethods]);
+
+  const paymentMethodOptions = useMemo(() => {
+    const standardCodes = new Set<string>(STANDARD_PAYMENT_METHODS.map((p) => p.code));
+    const customExtras = storePaymentMethods
+      .filter((pm) => pm.id && !standardCodes.has(pm.id.trim().toLowerCase()))
+      .map((pm) => ({ code: pm.id, label: pm.label }));
+    return [
+      ...STANDARD_PAYMENT_METHODS.map((p) => ({ code: p.code, label: p.label })),
+      ...customExtras,
+    ];
+  }, [storePaymentMethods]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -79,7 +112,7 @@ export function OrdersPage() {
 
   const loadOrders = useCallback(
     async (forceRefresh = false) => {
-      const cacheKey = `orders:${debouncedSearch.trim()}:${statusFilter}:${slotFilter}:${page}`;
+      const cacheKey = `orders:${debouncedSearch.trim()}:${statusFilter}:${slotFilter}:${shippingCarrierFilter}:${paymentMethodFilter}:${page}`;
       const cached = !forceRefresh
         ? getCachedValue<{ items: OrderRecord[]; total: number; totalPages: number }>(cacheKey)
         : null;
@@ -97,15 +130,100 @@ export function OrdersPage() {
       }
 
       try {
-        const res = await fetchWithDedupe(cacheKey, () =>
-          adminApi.listOrders({
+        const hasExtraFilter =
+          shippingCarrierFilter !== 'all' || paymentMethodFilter !== 'all';
+
+        const res = await fetchWithDedupe(cacheKey, async () => {
+          const baseParams = {
             search: debouncedSearch.trim() || undefined,
             status: statusFilter,
             deliverySlot: slotFilter,
+            shippingCarrier: shippingCarrierFilter,
+            paymentMethod: paymentMethodFilter,
+          };
+
+          const firstRes = await adminApi.listOrders({
+            ...baseParams,
             page,
             pageSize: 12,
-          })
-        );
+          });
+
+          if (!hasExtraFilter) {
+            return firstRes;
+          }
+
+          const firstItems = Array.isArray(firstRes.items) ? firstRes.items : [];
+          const hasMismatch = firstItems.some(
+            (o) =>
+              !matchesOrderCarrierAndPaymentFilter(
+                o,
+                {
+                  shippingCarrier: shippingCarrierFilter,
+                  paymentMethod: paymentMethodFilter,
+                },
+                storeShippingMethods,
+                storePaymentMethods
+              )
+          );
+
+          if (!hasMismatch) {
+            return firstRes;
+          }
+
+          // Server did not filter by shippingCarrier/paymentMethod: perform accurate client-side filtering
+          const batch1 = await adminApi.listOrders({
+            search: debouncedSearch.trim() || undefined,
+            status: statusFilter,
+            deliverySlot: slotFilter,
+            page: 1,
+            pageSize: 100,
+          });
+          const allCollected: OrderRecord[] = [...(batch1.items || [])];
+          const extraPages = Math.min(Math.max(1, batch1.totalPages), 10);
+          if (extraPages > 1) {
+            const rest = await Promise.all(
+              Array.from({ length: extraPages - 1 }, (_, idx) =>
+                adminApi
+                  .listOrders({
+                    search: debouncedSearch.trim() || undefined,
+                    status: statusFilter,
+                    deliverySlot: slotFilter,
+                    page: idx + 2,
+                    pageSize: 100,
+                  })
+                  .then((r) => r.items)
+                  .catch(() => [] as OrderRecord[])
+              )
+            );
+            for (const list of rest) {
+              allCollected.push(...list);
+            }
+          }
+
+          const filtered = allCollected.filter((o) =>
+            matchesOrderCarrierAndPaymentFilter(
+              o,
+              {
+                shippingCarrier: shippingCarrierFilter,
+                paymentMethod: paymentMethodFilter,
+              },
+              storeShippingMethods,
+              storePaymentMethods
+            )
+          );
+          const filteredTotal = filtered.length;
+          const filteredTotalPages = Math.max(1, Math.ceil(filteredTotal / 12));
+          const safePage = Math.min(Math.max(1, page), filteredTotalPages);
+          const sliced = filtered.slice((safePage - 1) * 12, safePage * 12);
+          return {
+            items: sliced,
+            total: filteredTotal,
+            totalPages: filteredTotalPages,
+            page: safePage,
+            pageSize: 12,
+          };
+        });
+
         setItems(Array.isArray(res.items) ? res.items : []);
         setTotal(res.total);
         setTotalPages(res.totalPages);
@@ -117,7 +235,16 @@ export function OrdersPage() {
         setLoading(false);
       }
     },
-    [debouncedSearch, statusFilter, slotFilter, page]
+    [
+      debouncedSearch,
+      statusFilter,
+      slotFilter,
+      shippingCarrierFilter,
+      paymentMethodFilter,
+      page,
+      storeShippingMethods,
+      storePaymentMethods,
+    ]
   );
 
   useEffect(() => {
@@ -297,16 +424,33 @@ export function OrdersPage() {
   const handleExportCsv = () => {
     if (safeItems.length === 0) return;
     const csv = buildCsv(
-      ['کد سفارش', 'مشتری', 'تلفن', 'شهر', 'نوع ارسال', 'روش پرداخت', 'کد شاپرک', 'کد رهگیری پستی', 'مبلغ کل', 'وضعیت پردازش', 'وضعیت پرداخت', 'تاریخ'],
+      [
+        'کد سفارش',
+        'مشتری',
+        'تلفن',
+        'شهر',
+        'نحوه ارسال',
+        'بازه ارسال',
+        'نحوه پرداخت',
+        'کد شاپرک',
+        'کد رهگیری پستی',
+        'مالیات (تومان)',
+        'مبلغ کل',
+        'وضعیت پردازش',
+        'وضعیت پرداخت',
+        'تاریخ',
+      ],
       safeItems.map((o) => [
         o.orderCode,
         o.customerName,
         showFullPii ? o.customerPhone : maskPhone(o.customerPhone),
         o.city,
-        resolveOrderShippingSummary(o).label,
-        resolveOrderPaymentMethodLabel(o),
+        resolveOrderShippingSummary(o, storeShippingMethods).label,
+        DELIVERY_SLOT_LABELS[o.deliverySlot] || o.deliverySlot,
+        resolveOrderPaymentMethodLabel(o, storePaymentMethods),
         o.shaparakRef,
         o.trackingCode || '—',
+        o.taxAmount ?? 0,
         o.totalAmount,
         ORDER_STATUS_LABELS[o.status] || String(o.status || 'نامشخص'),
         resolveOrderPaymentSummary(o).label,
@@ -314,6 +458,23 @@ export function OrdersPage() {
       ])
     );
     downloadCsvFile('ams-orders.csv', csv);
+  };
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    statusFilter !== 'all' ||
+    slotFilter !== 'all' ||
+    shippingCarrierFilter !== 'all' ||
+    paymentMethodFilter !== 'all';
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setStatusFilter('all');
+    setSlotFilter('all');
+    setShippingCarrierFilter('all');
+    setPaymentMethodFilter('all');
+    setPage(1);
   };
 
   return (
@@ -408,7 +569,41 @@ export function OrdersPage() {
               </select>
 
               <select
-                aria-label="فیلتر روش ارسال"
+                aria-label="فیلتر نحوه ارسال"
+                value={shippingCarrierFilter}
+                onChange={(e) => {
+                  setShippingCarrierFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              >
+                <option value="all">همه روش‌های ارسال</option>
+                {shippingCarrierOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="فیلتر نحوه پرداخت"
+                value={paymentMethodFilter}
+                onChange={(e) => {
+                  setPaymentMethodFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
+              >
+                <option value="all">همه روش‌های پرداخت</option>
+                {paymentMethodOptions.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="فیلتر بازه ارسال"
                 value={slotFilter}
                 onChange={(e) => {
                   setSlotFilter(e.target.value as DeliverySlot | 'all');
@@ -416,10 +611,22 @@ export function OrdersPage() {
                 }}
                 className="h-9 px-3 rounded-lg border border-black/[0.14] bg-white text-xs text-[#111315] focus:outline-none focus:border-[#0f49bd]"
               >
-                <option value="all">همه روش‌های ارسال</option>
+                <option value="all">همه بازه‌های ارسال</option>
                 <option value="express">ارسال اکسپرس</option>
-                <option value="standard">پست پیشتاز</option>
+                <option value="standard">ارسال استاندارد</option>
               </select>
+
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResetFilters}
+                  icon={<RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />}
+                >
+                  حذف فیلترها
+                </Button>
+              )}
             </div>
           </div>
         </Card>
@@ -432,7 +639,7 @@ export function OrdersPage() {
           ) : safeItems.length === 0 ? (
             <EmptyState
               title="سفارشی با این فیلترها یافت نشد"
-              description="عبارت جستجو یا وضعیت سفارش را تغییر دهید."
+              description="عبارت جستجو یا فیلترهای ارسال، پرداخت و وضعیت سفارش را تغییر دهید."
             />
           ) : (
             <>
@@ -443,7 +650,8 @@ export function OrdersPage() {
                       <th className="py-3 px-3">کد سفارش</th>
                       <th className="py-3 px-3">خریدار</th>
                       <th className="py-3 px-3">اقلام</th>
-                      <th className="py-3 px-3">مبلغ و ارسال</th>
+                      <th className="py-3 px-3">مبلغ کل</th>
+                      <th className="py-3 px-3">نحوه ارسال</th>
                       <th className="py-3 px-3">وضعیت سفارش و پرداخت</th>
                       <th className="py-3 px-3">تاریخ</th>
                       <th className="py-3 px-3 text-left">جزئیات</th>
@@ -452,6 +660,14 @@ export function OrdersPage() {
                   <tbody className="divide-y divide-black/[0.06] text-xs">
                     {safeItems.map((order) => {
                       const safeOrderItems = Array.isArray(order.items) ? order.items : [];
+                      const shippingSummary = resolveOrderShippingSummary(
+                        order,
+                        storeShippingMethods
+                      );
+                      const paymentMethodSummary = resolveOrderPaymentMethodSummary(
+                        order,
+                        storePaymentMethods
+                      );
                       return (
                         <tr
                           key={order.orderCode}
@@ -488,17 +704,35 @@ export function OrdersPage() {
                             <p className="font-semibold text-[#111315]">
                               {formatToman(order.totalAmount)}
                             </p>
+                            {typeof order.taxAmount === 'number' && order.taxAmount > 0 && (
+                              <p className="text-[11px] text-[#52565e]">
+                                مالیات: {formatToman(order.taxAmount)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <p
+                              className="font-medium text-[#111315]"
+                              title={shippingSummary.label}
+                            >
+                              {shippingSummary.shortLabel}
+                            </p>
                             <p className="text-[11px] text-[#52565e]">
-                              ارسال: {resolveOrderShippingSummary(order).shortLabel}
+                              {DELIVERY_SLOT_LABELS[order.deliverySlot] || order.deliverySlot}
                             </p>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
                             <div className="flex flex-col items-start gap-1">
                               <OrderStatusBadge status={order.status} />
-                              <OrderPaymentBadge order={order} />
-                              <span className="text-[11px] text-[#52565e]">
-                                {resolveOrderPaymentMethodLabel(order)}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <OrderPaymentBadge order={order} />
+                                <span
+                                  className="text-[11px] font-medium text-[#52565e]"
+                                  title={paymentMethodSummary.label}
+                                >
+                                  {paymentMethodSummary.shortLabel}
+                                </span>
+                              </div>
                             </div>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap text-[#52565e]">
@@ -535,6 +769,8 @@ export function OrdersPage() {
 
       <OrderDetailDrawer
         order={selectedOrder}
+        shippingMethods={storeShippingMethods}
+        paymentMethods={storePaymentMethods}
         canUpdate={canUpdateOrders}
         canCancel={canCancelOrders}
         canViewFullPii={canViewFullPii}
@@ -545,6 +781,8 @@ export function OrdersPage() {
 
       <ManualOrderModal
         open={manualModalOpen}
+        shippingMethods={storeShippingMethods}
+        paymentMethods={storePaymentMethods}
         onClose={() => setManualModalOpen(false)}
         onCreated={async () => {
           setPage(1);

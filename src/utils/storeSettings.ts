@@ -146,7 +146,7 @@ export function createDefaultStoreSettings(): StoreSettings {
       paymentMethods: [
         {
           id: 'online_demo',
-          label: 'پرداخت آنلاین بانکی (شاپرک)',
+          label: 'پرداخت آنلاین اینترنتی',
           description: 'پرداخت امن با کلیه کارت‌های عضو شبکه شتاب',
           badgeText: 'پیشنهادی',
           isActive: true,
@@ -155,7 +155,7 @@ export function createDefaultStoreSettings(): StoreSettings {
         },
         {
           id: 'snappay_demo',
-          label: 'پرداخت اقساطی اسنپ‌پی',
+          label: 'اسنپ‌پی (۴ قسط ماهانه)',
           description: 'خرید اقساطی ۴ قسطه بدون ضامن و چک',
           badgeText: '۴ قسط',
           isActive: true,
@@ -164,7 +164,7 @@ export function createDefaultStoreSettings(): StoreSettings {
         },
         {
           id: 'cod_demo',
-          label: 'پرداخت در محل (ویژه تهران)',
+          label: 'پرداخت در محل هنگام تحویل',
           description: 'تسویه با کارت‌خوان سیار هنگام تحویل مرسوله در شهر تهران',
           badgeText: 'تهران',
           isActive: true,
@@ -176,7 +176,7 @@ export function createDefaultStoreSettings(): StoreSettings {
         {
           id: 'ship-tehran-courier',
           code: 'tehran_courier',
-          label: 'پیک اکسپرس اختصاصی تهران',
+          label: 'پیک موتوری فوری شهر تهران',
           description: 'تحویل سریع همان‌روز با هماهنگی تلفنی در مناطق ۲۲ گانه تهران',
           deliverySlot: 'express',
           baseCostToman: 120_000,
@@ -189,7 +189,7 @@ export function createDefaultStoreSettings(): StoreSettings {
         {
           id: 'ship-tipax',
           code: 'tipax',
-          label: 'ارسال سریع تیپاکس',
+          label: 'تیپاکس (ارسال سریع بین‌شهری)',
           description: 'تحویل درب منزل ویژه مراکز استان‌ها و شهرهای بزرگ با بیمه کامل',
           deliverySlot: 'standard',
           baseCostToman: 145_000,
@@ -202,7 +202,7 @@ export function createDefaultStoreSettings(): StoreSettings {
         {
           id: 'ship-pishtaz',
           code: 'pishtaz',
-          label: 'پست پیشتاز سراسر کشور',
+          label: 'پست پیشتاز شرکت ملی پست',
           description: 'ارسال بیمه‌شده به تمام شهرها و روستاهای ایران با کد رهگیری پستی',
           deliverySlot: 'standard',
           baseCostToman: 85_000,

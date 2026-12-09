@@ -1891,6 +1891,133 @@ test('adminApi forwards replyTo and replyToEmail across coupon, notification, br
   }
 });
 
+test('adminApi listOrders and createOrder send and parse shippingCarrier, paymentMethod, and taxAmount', async () => {
+  clearAllAdminCache();
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method: string; body?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const parsedUrl = new URL(url, 'http://localhost');
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    requests.push({ url: `${parsedUrl.pathname}${parsedUrl.search}`, method, body });
+
+    if (parsedUrl.pathname === '/api/admin/orders' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          orders: [
+            {
+              id: 'ord-1',
+              orderCode: 'AMIR-CARRIER-1',
+              customerName: 'مهدی رضایی',
+              customerPhone: '09123334455',
+              city: 'شیراز',
+              shippingAddress: 'خیابان زند',
+              postalCode: '7134567890',
+              deliverySlot: 'standard',
+              shippingCarrier: 'tipax',
+              shippingMethod: 'tipax',
+              paymentMethod: 'snappay_demo',
+              paymentStatus: 'paid',
+              taxAmount: 220_000,
+              subtotal: 25_000_000,
+              totalAmount: 25_220_000,
+              status: 'preparing',
+              items: [],
+              createdAt: '۱۴۰۵/۰۱/۰۵',
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 12,
+          totalPages: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (parsedUrl.pathname === '/api/admin/orders' && method === 'POST') {
+      const parsedBody = JSON.parse(body || '{}') as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          order: {
+            id: 'ord-new-1',
+            ...parsedBody,
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: 'Not Found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const listRes = await adminApi.listOrders({
+      shippingCarrier: 'tipax',
+      paymentMethod: 'snappay_demo',
+      page: 1,
+      pageSize: 12,
+    });
+    assert.ok(
+      requests.some(
+        (r) =>
+          r.method === 'GET' &&
+          r.url.includes('shippingCarrier=tipax') &&
+          r.url.includes('paymentMethod=snappay_demo')
+      )
+    );
+    assert.equal(listRes.items[0].shippingCarrier, 'tipax');
+    assert.equal(listRes.items[0].paymentMethod, 'snappay_demo');
+    assert.equal(listRes.items[0].taxAmount, 220_000);
+
+    const createRes = await adminApi.createOrder({
+      orderCode: 'AMIR-M-901',
+      customerName: 'نگار کریمی',
+      customerPhone: '09128889900',
+      city: 'تهران',
+      shippingAddress: 'خیابان شریعتی، پلاک ۲۰',
+      deliverySlot: 'express',
+      shippingCarrier: 'tehran_courier',
+      shippingMethod: 'tehran_courier',
+      paymentMethod: 'cod_demo',
+      taxAmount: 100_000,
+      subtotal: 10_000_000,
+      totalAmount: 10_100_000,
+      status: 'paid',
+      paymentStatus: 'unpaid',
+      items: [
+        {
+          productId: 'p-1',
+          nameFa: 'گوشی موبایل',
+          brand: 'Apple',
+          colorName: 'مشکی',
+          storageLabel: '128GB',
+          warranty: '۱۸ ماهه',
+          unitPrice: 10_000_000,
+          qty: 1,
+        },
+      ],
+    });
+    const postReq = requests.find((r) => r.method === 'POST');
+    assert.ok(postReq?.body);
+    const sent = JSON.parse(postReq.body) as Record<string, unknown>;
+    assert.equal(sent.shippingCarrier, 'tehran_courier');
+    assert.equal(sent.paymentMethod, 'cod_demo');
+    assert.equal(sent.taxAmount, 100_000);
+    assert.equal(createRes.order.shippingCarrier, 'tehran_courier');
+    assert.equal(createRes.order.paymentMethod, 'cod_demo');
+    assert.equal(createRes.order.taxAmount, 100_000);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearAllAdminCache();
+  }
+});
+
 
 
 
